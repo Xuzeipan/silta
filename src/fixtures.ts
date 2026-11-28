@@ -45,8 +45,9 @@ export const sampleLabel: Record<SampleId, string> = {
   concealed: "隐藏剪贴板",
 };
 
-function provenance(mode: Mode): string {
-  return mode === "local" ? "原型 · 本地 Ollama" : "原型 · OpenAI 兼容接口";
+/** The only channel name that should appear while this mode is selected. */
+export function channelLabel(mode: Mode): string {
+  return mode === "local" ? "本地 Ollama" : "在线";
 }
 
 export function buildTranslation(sampleId: Exclude<SampleId, "concealed">, mode: Mode): FloatModel {
@@ -58,7 +59,7 @@ export function buildTranslation(sampleId: Exclude<SampleId, "concealed">, mode:
       title: "简要说明",
       source: sources.term,
       body: briefBody,
-      provenance: provenance(mode),
+      provenance: channelLabel(mode),
       sampleId,
     };
   }
@@ -70,7 +71,7 @@ export function buildTranslation(sampleId: Exclude<SampleId, "concealed">, mode:
       title: "全文翻译",
       source: sources.logline,
       body: loglineBody,
-      provenance: provenance(mode),
+      provenance: channelLabel(mode),
       sampleId,
     };
   }
@@ -81,7 +82,7 @@ export function buildTranslation(sampleId: Exclude<SampleId, "concealed">, mode:
     title: "全文翻译",
     source: sources.paragraph,
     body: paragraphBody,
-    provenance: provenance(mode),
+    provenance: channelLabel(mode),
     sampleId,
   };
 }
@@ -107,7 +108,7 @@ export function buildLocalError(): FloatModel {
     title: "本地翻译失败",
     source: "",
     body: localErrorBody,
-    provenance: "原型 · 本地 Ollama 失败",
+    provenance: channelLabel("local"),
     sampleId: null,
   };
 }

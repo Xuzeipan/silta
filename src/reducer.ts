@@ -1,5 +1,5 @@
-import { buildConcealed, buildLocalError, buildTranslation, sources } from "./fixtures.ts";
-import type { Action, Appearance, ClipItem, SampleId, State } from "./types.ts";
+import { buildConcealed, buildLocalError, buildTranslation, channelLabel, sources } from "./fixtures.ts";
+import type { Action, Appearance, ClipItem, FloatModel, Mode, SampleId, State } from "./types.ts";
 
 const onlineFailureNote = "仍是在线。没有切换模式，也没有显示在线结果。";
 
@@ -55,7 +55,7 @@ export function reducer(state: State, action: Action): State {
     case "shortcut":
       return translate(state);
     case "set-mode": {
-      const float = state.float ? { ...state.float, modeMarker: action.mode } : null;
+      const float = state.float ? relabel(state.float, action.mode) : null;
       return { ...state, mode: action.mode, float, menuOpen: false, dockNote: "" };
     }
     case "toggle-menu":
@@ -87,6 +87,27 @@ export function reducer(state: State, action: Action): State {
     default:
       return state;
   }
+}
+
+function relabel(float: FloatModel, mode: Mode): FloatModel {
+  if (float.kind === "local-error" && mode !== "local") {
+    return {
+      kind: "brief",
+      modeMarker: mode,
+      producedMode: mode,
+      title: "在线",
+      source: "",
+      body: "再按 ⌥⌘T 翻译。这一次会走在线。",
+      provenance: channelLabel(mode),
+      sampleId: float.sampleId,
+    };
+  }
+  return {
+    ...float,
+    modeMarker: mode,
+    producedMode: mode,
+    provenance: float.kind === "concealed" ? "没有读取隐藏内容" : channelLabel(mode),
+  };
 }
 
 function translate(state: State): State {

@@ -1,4 +1,5 @@
 import { sampleLabel } from "./fixtures.ts";
+import { placeFloatBox, type Box } from "./place.ts";
 import { createInitialState, reducer } from "./reducer.ts";
 import type { Action, Appearance, SampleId } from "./types.ts";
 
@@ -120,25 +121,21 @@ function paintFloat(): void {
   pill.textContent = modeText[model.modeMarker];
   pill.dataset.mode = model.modeMarker;
 
+  const showOriginal = model.kind === "brief" || model.kind === "full";
+  const compare = model.kind === "full";
+  must("#float-source-label").hidden = !compare;
+  must("#float-body-label").hidden = !compare;
   const source = must("#float-source");
-  const showSource = model.kind === "brief" || (model.kind === "full" && !model.source.includes("\n"));
-  source.hidden = !showSource;
+  source.hidden = !showOriginal;
   source.textContent = model.source;
   source.classList.toggle("is-term", model.kind === "brief");
 
   must("#float-body").textContent = model.body;
 
   const stale = must("#float-stale");
-  const modeChanged =
-    model.kind !== "local-error" &&
-    model.kind !== "concealed" &&
-    model.producedMode !== state.mode;
   const selectionChanged =
     model.sampleId !== null && model.sampleId !== state.sampleId && model.kind !== "local-error";
-  if (modeChanged) {
-    stale.hidden = false;
-    stale.textContent = "模式已切换。这则结果还是切换前的，再按 ⌥⌘T 才会按新模式翻译。";
-  } else if (selectionChanged) {
+  if (selectionChanged) {
     stale.hidden = false;
     stale.textContent = "选区已更改。再按 ⌥⌘T 翻译当前选区。";
   } else {
@@ -146,48 +143,43 @@ function paintFloat(): void {
     stale.textContent = "";
   }
   must("#float-provenance").textContent = model.provenance;
+  must("#float-mode").textContent = modeText[state.mode];
+  must("#float-mode").dataset.mode = state.mode;
+  float.dataset.mode = state.mode;
+}
+
+function toBox(rect: DOMRect): Box {
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
+
+function nextLineBox(selected: HTMLElement): Box | null {
+  const line = selected.closest(".code-line");
+  const next = line ? line.nextElementSibling : selected.nextElementSibling;
+  if (!(next instanceof HTMLElement)) return null;
+  if ((next.textContent?.trim().length ?? 0) === 0) return null;
+  return toBox(next.getBoundingClientRect());
 }
 
 function placeFloat(): void {
   const float = must("#float");
   if (float.hidden) return;
-  const anchor = document.querySelector<HTMLElement>("[data-selected='true']");
-  if (!anchor) return;
-  const rect = anchor.getBoundingClientRect();
-  const width = float.offsetWidth;
-  const height = float.offsetHeight;
+  const selected = document.querySelector<HTMLElement>("[data-selected='true']");
+  if (!selected) return;
   const shelfTop = must("#shelf").getBoundingClientRect().top;
-  const margin = 14;
-  const bounds = {
-    left: 16,
-    top: 64,
-    right: window.innerWidth - 16,
-    bottom: shelfTop - 8,
-  };
-  const candidates = [
-    { left: rect.right + margin, top: rect.top },
-    { left: rect.left - width - margin, top: rect.top },
-    { left: Math.min(rect.right - width, bounds.right - width), top: rect.top - height - margin },
-    { left: rect.left, top: rect.bottom + margin },
-  ];
-  const fits = (pos: { left: number; top: number }) =>
-    pos.left >= bounds.left &&
-    pos.top >= bounds.top &&
-    pos.left + width <= bounds.right &&
-    pos.top + height <= bounds.bottom;
-  const covers = (pos: { left: number; top: number }) =>
-    pos.left < rect.right &&
-    pos.left + width > rect.left &&
-    pos.top < rect.bottom &&
-    pos.top + height > rect.top;
-  const chosen =
-    candidates.find((pos) => fits(pos) && !covers(pos)) ??
-    candidates.find((pos) => fits(pos)) ?? {
-      left: Math.max(bounds.left, bounds.right - width),
-      top: Math.max(bounds.top, bounds.bottom - height),
-    };
-  float.style.left = `${Math.round(chosen.left)}px`;
-  float.style.top = `${Math.round(chosen.top)}px`;
+  const pos = placeFloatBox({
+    selection: toBox(selected.getBoundingClientRect()),
+    nextLine: nextLineBox(selected),
+    width: float.offsetWidth,
+    height: float.offsetHeight,
+    bounds: {
+      left: 16,
+      top: 60,
+      right: window.innerWidth - 16,
+      bottom: shelfTop - 8,
+    },
+  });
+  float.style.left = `${Math.round(pos.left)}px`;
+  float.style.top = `${Math.round(pos.top)}px`;
 }
 
 function setChecked(selector: string, on: boolean): void {

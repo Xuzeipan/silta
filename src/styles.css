@@ -17,6 +17,10 @@
   --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --pill-local-bg: #e7e7ec;
   --pill-local-fg: #1d1d1f;
+  --float-bg: #f7f7f8;
+  --float-text: #1d1d1f;
+  --float-meta: #3a3a3c;
+  --float-border: rgba(0, 0, 0, 0.14);
   --pill-online-bg: #007aff;
   --pill-online-fg: #ffffff;
   --ide-window: #e7e8eb;
@@ -54,8 +58,12 @@
   --glass-border: rgba(255, 255, 255, 0.16);
   --glass-shadow: 0 22px 60px rgba(0, 0, 0, 0.48);
   --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  --pill-local-bg: #3a3a3e;
-  --pill-local-fg: #f5f5f7;
+  --pill-local-bg: #d1d1d6;
+  --pill-local-fg: #1c1c1e;
+  --float-bg: #1c1c1e;
+  --float-text: #ffffff;
+  --float-meta: #f5f5f7;
+  --float-border: rgba(255, 255, 255, 0.38);
   --pill-online-bg: #0a84ff;
   --pill-online-fg: #ffffff;
   --ide-window: #2b2d30;
@@ -499,6 +507,12 @@ button.clip { cursor: pointer; appearance: none; }
   color: var(--text);
 }
 
+.float .dismiss {
+  color: var(--float-text);
+  background: #3a3a3c;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
 .shortcut:hover, .ghost:hover, .dismiss:hover { filter: brightness(1.06); }
 
 .dock-hint, .dock-note { margin: 0; font-size: 13px; color: var(--text-secondary); }
@@ -508,33 +522,19 @@ button.clip { cursor: pointer; appearance: none; }
 .float {
   position: fixed;
   z-index: 40;
-  width: 420px;
-  max-height: min(520px, calc(100vh - 160px));
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(640px, calc(100vh - 150px));
   overflow: auto;
   padding: 14px 14px 12px;
   border-radius: 22px;
-  color: var(--text);
-  background-color: var(--material);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 42%);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow), var(--glass-inset);
-  backdrop-filter: blur(40px) saturate(1.85);
-  -webkit-backdrop-filter: blur(40px) saturate(1.85);
+  color: var(--float-text);
+  background-color: var(--float-bg);
+  background-image: none;
+  border: 1px solid var(--float-border);
+  box-shadow: var(--glass-shadow);
 }
 
 .float.is-in { animation: float-in 200ms ease-out; }
-
-.float::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 0;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 30%);
-}
-
-.float > * { position: relative; z-index: 1; }
 
 .float-top {
   position: relative;
@@ -546,9 +546,16 @@ button.clip { cursor: pointer; appearance: none; }
 
 .float-top h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
-  color: var(--text-secondary);
+  color: var(--float-meta);
+}
+
+.float-label {
+  margin: 12px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--float-meta);
 }
 
 #float-mode {
@@ -558,11 +565,14 @@ button.clip { cursor: pointer; appearance: none; }
 }
 
 .float-source {
-  margin: 10px 0 0;
+  margin: 6px 0 0;
   font-family: ui-monospace, "SF Mono", "Ubuntu Mono", "DejaVu Sans Mono", "WenQuanYi Micro Hei Mono", monospace;
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--float-text);
   white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .float-source.is-term {
@@ -571,12 +581,13 @@ button.clip { cursor: pointer; appearance: none; }
 }
 
 #float-body {
-  margin: 8px 0 0;
-  font-size: 16px;
+  margin: 6px 0 0;
+  font-size: 17px;
   line-height: 1.55;
+  color: var(--float-text);
 }
 
-.float-stale { margin: 8px 0 0; font-size: 13px; color: var(--text-secondary); }
+.float-stale { margin: 8px 0 0; font-size: 14px; color: var(--float-meta); }
 
 .float-bottom {
   display: flex;
@@ -586,9 +597,9 @@ button.clip { cursor: pointer; appearance: none; }
   margin-top: 12px;
 }
 
-#float-provenance { margin: 0; font-size: 12px; color: var(--text-secondary); }
+#float-provenance { margin: 0; font-size: 14px; font-weight: 650; color: var(--float-meta); }
 
-.float-hint { margin: 8px 0 0; font-size: 12px; color: var(--text-secondary); }
+.float-hint { margin: 8px 0 0; font-size: 14px; color: var(--float-meta); }
 
 .sheet {
   position: fixed;

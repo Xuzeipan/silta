@@ -68,19 +68,29 @@ describe("shortcut", () => {
     assert.equal(state.float?.kind, "brief");
     assert.equal(state.float?.body, "操作在规定时限内没有完成。");
     assert.equal(state.float?.modeMarker, "online");
-    assert.match(state.float?.provenance ?? "", /OpenAI 兼容接口/);
+    assert.equal(state.float?.provenance, "在线");
+    assert.doesNotMatch(JSON.stringify(state.float), /本地/);
   });
 });
 
 describe("mode and local failure", () => {
-  it("updates the float marker immediately and keeps the previous text", () => {
+  it("relabels every channel marker to the mode in use", () => {
     let state = reducer(start(), { type: "shortcut" });
     const body = state.float?.body;
     state = reducer(state, { type: "set-mode", mode: "online" });
     assert.equal(state.mode, "online");
     assert.equal(state.float?.modeMarker, "online");
-    assert.equal(state.float?.producedMode, "local");
+    assert.equal(state.float?.provenance, "在线");
     assert.equal(state.float?.body, body);
+    assert.doesNotMatch(JSON.stringify(state.float), /本地/);
+  });
+
+  it("drops local failure wording when the mode becomes online", () => {
+    let state = reducer(start(), { type: "simulate-local-failure" });
+    state = reducer(state, { type: "set-mode", mode: "online" });
+    assert.equal(state.mode, "online");
+    assert.equal(state.float?.provenance, "在线");
+    assert.doesNotMatch(JSON.stringify(state.float), /本地/);
   });
 
   it("shows a local error in place and does not fall back online", () => {
