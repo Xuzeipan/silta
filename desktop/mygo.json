@@ -1,0 +1,26 @@
+{
+  "name": "Silta",
+  "slug": "silta",
+  "identifier": "dev.xuzeipan.silta",
+  "version": "0.1.0",
+  "main": ".",
+  "out": "build",
+  "macos": {
+    "minimumSystemVersion": "12.0",
+    "infoPlist": {
+      "LSUIElement": true,
+      "NSAccessibilityUsageDescription": "Silta 读取你在其他应用里选中的文字和它在屏幕上的位置，用来翻译。浮层不会抢走当前输入光标。"
+    }
+  },
+  "linux": {
+    "webview": false,
+    "comment": "菜单栏翻译。Linux 上翻译剪贴板里的文字，不从其他应用取选区。",
+    "categories": ["Utility"],
+    "command": "silta",
+    "depends": {
+      "deb": ["libayatana-appindicator3-1"],
+      "rpm": ["libayatana-appindicator-gtk3"],
+      "arch": ["libayatana-appindicator"]
+    }
+  }
+}

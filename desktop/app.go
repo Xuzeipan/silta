@@ -1,0 +1,351 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"runtime"
+	"strings"
+
+	"github.com/Xuzeipan/silta/desktop/internal/capture"
+	"github.com/Xuzeipan/silta/desktop/internal/clip"
+	"github.com/Xuzeipan/silta/desktop/internal/config"
+	"github.com/Xuzeipan/silta/desktop/internal/kind"
+	"github.com/Xuzeipan/silta/desktop/internal/mode"
+	"github.com/Xuzeipan/silta/desktop/internal/ollama"
+	"github.com/Xuzeipan/silta/desktop/internal/place"
+	"github.com/Xuzeipan/silta/desktop/internal/prompt"
+	"github.com/Xuzeipan/silta/desktop/internal/translate"
+	"github.com/egoist/mygo"
+)
+
+const (
+	phaseLoading     = "loading"
+	phaseResult      = "result"
+	phaseError       = "error"
+	phaseConcealed   = "concealed"
+	phaseEmpty       = "empty"
+	phasePermission  = "permission"
+	phaseUnsupported = "unsupported"
+	phaseSwitched    = "switched"
+)
+
+// panel is what the flyout is showing. Mode labels are not stored here:
+// the view reads the current mode, so the corner cannot drift from the
+// menu bar.
+type panel struct {
+	phase    string
+	full     bool
+	original string
+	body     string
+	detail   string
+}
+
+type app struct {
+	dir           string
+	cfg           config.Config
+	draft         config.Config
+	modeIndex     int
+	settingsErr   string
+	ollamaMissing bool
+
+	tray       *mygo.Tray
+	localItem  *mygo.MenuItem
+	onlineItem *mygo.MenuItem
+	anchor     *mygo.Window
+	fly        *mygo.Window
+	settings   *mygo.Window
+
+	panel  panel
+	job    int
+	cancel context.CancelFunc
+	busy   bool
+}
+
+func newApp() *app { return &app{} }
+
+func (a *app) ready() {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		log.Printf("silta: config directory: %v", err)
+		dir = "."
+	}
+	a.dir = dir
+	cfg, err := config.Load(dir)
+	if err != nil {
+		log.Printf("silta: config file could not be read, using defaults")
+		cfg = config.Default()
+	}
+	a.cfg = cfg
+	a.draft = cfg
+	a.modeIndex = modeIndex(cfg.Mode)
+	a.refreshOllama()
+
+	if err := a.bindShortcut(); err != nil {
+		log.Printf("silta: shortcut %s is not registered", cfg.Shortcut)
+	}
+	a.makeTray()
+	mygo.Theme.OnUpdated(func() {
+		if a.fly != nil {
+			a.fly.Invalidate()
+		}
+		if a.settings != nil {
+			a.settings.Invalidate()
+		}
+	})
+	if !accessibilityTrusted() && !a.cfg.PromptedPermission {
+		a.cfg.PromptedPermission = true
+		_ = config.Save(a.dir, a.cfg)
+		promptTrust()
+		a.openSettings()
+	}
+}
+
+func (a *app) makeTray() {
+	pres := mode.Present(a.cfg.Mode)
+	var err error
+	a.tray, err = mygo.NewTray(mygo.TrayOptions{
+		Icon:           trayIcon(pres.ID == mode.Local),
+		IconIsTemplate: true,
+		ToolTip:        "Silta · " + pres.Tray,
+	})
+	if err != nil {
+		log.Printf("silta: tray: %v", err)
+		return
+	}
+	a.tray.SetTitle(pres.Tray)
+	a.localItem = &mygo.MenuItem{
+		Label: "本地", Type: mygo.MenuItemRadio, Checked: a.cfg.Mode == mode.Local,
+		Click: func(*mygo.MenuItem, *mygo.Window) { a.setMode(mode.Local) },
+	}
+	a.onlineItem = &mygo.MenuItem{
+		Label: "在线", Type: mygo.MenuItemRadio, Checked: a.cfg.Mode == mode.Online,
+		Click: func(*mygo.MenuItem, *mygo.Window) { a.setMode(mode.Online) },
+	}
+	a.tray.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+		a.localItem,
+		a.onlineItem,
+		mygo.Separator(),
+		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
+		{Label: "辅助功能权限…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openPrivacy() }},
+		mygo.Separator(),
+		{Role: mygo.RoleQuit},
+	}))
+}
+
+func (a *app) bindShortcut() error {
+	mygo.GlobalShortcut.UnregisterAll()
+	return mygo.GlobalShortcut.Register(a.cfg.Shortcut, a.onShortcut)
+}
+
+func (a *app) onShortcut() {
+	if a.busy {
+		return
+	}
+	a.busy = true
+	defer func() { a.busy = false }()
+	primary := 0.0
+	if d := mygo.Screen.PrimaryDisplay(); d.Bounds.Height > 0 {
+		primary = float64(d.Bounds.Height)
+	}
+	a.present(grab(primary))
+}
+
+func (a *app) present(res capture.Result) {
+	if a.cancel != nil {
+		a.cancel()
+		a.cancel = nil
+	}
+	a.job++
+	id := a.job
+	started := a.cfg.Mode
+	switch res.Kind {
+	case clip.Concealed:
+		a.panel = panel{phase: phaseConcealed, body: "这是密码管理器里的隐藏剪贴板内容。Silta 不会读取，也不会翻译。"}
+		a.openFlyout(res, 380, 176)
+		return
+	case capture.Permission:
+		a.panel = panel{phase: phasePermission, body: "还没有辅助功能权限，读不到选中的文字。打开系统设置，在「隐私与安全性 → 辅助功能」里勾选 Silta。"}
+		a.openFlyout(res, 400, 220)
+		return
+	case capture.Unsupported:
+		a.panel = panel{phase: phaseUnsupported, body: "这一版只在 macOS 上读取选区。"}
+		a.openFlyout(res, 360, 160)
+		return
+	case clip.Empty:
+		body := "没有读到选中的文字。在当前应用里选中英文，再按一次快捷键。"
+		if runtime.GOOS == "linux" {
+			body = "剪贴板是空的。在 Linux 上先复制要翻译的英文，再按快捷键。这一版不会从其他应用里直接取选区。"
+		}
+		a.panel = panel{phase: phaseEmpty, body: body}
+		a.openFlyout(res, 380, 188)
+		return
+	}
+	full := kind.Of(res.Text) == kind.Full
+	w, h := placeSize(full, res.Text)
+	a.panel = panel{phase: phaseLoading, full: full, original: res.Text, body: "正在翻译…"}
+	a.openFlyout(res, w, h)
+	req := translate.Request{
+		Mode:   started,
+		Local:  translate.Endpoint{BaseURL: a.cfg.Ollama.BaseURL, Model: a.cfg.Ollama.Model},
+		Online: translate.Endpoint{BaseURL: a.cfg.Online.BaseURL, Model: a.cfg.Online.Model, APIKey: a.cfg.Online.APIKey},
+		System: prompt.System(kind.Of(res.Text)),
+		User:   prompt.User(res.Text, res.Context),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	fly := a.fly
+	go func() {
+		text, err := translate.Translate(ctx, nil, req)
+		if fly == nil {
+			return
+		}
+		fly.Update(func() {
+			if a.job != id {
+				return
+			}
+			if a.cfg.Mode != started {
+				a.panel.phase = phaseSwitched
+				a.panel.body = "模式已经切换。这一次的结果没有显示。再按快捷键，会只用现在的模式翻译。"
+				a.panel.detail = ""
+				return
+			}
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					return
+				}
+				a.panel.phase = phaseError
+				a.panel.body = err.Error()
+				a.panel.detail = ""
+				if started == mode.Local && a.ollamaMissing {
+					a.panel.detail = ollama.Guide
+				}
+				return
+			}
+			a.panel.phase = phaseResult
+			a.panel.body = text
+			a.panel.detail = ""
+		})
+	}()
+}
+
+func placeSize(full bool, text string) (float64, float64) {
+	return place.PanelSize(full, text)
+}
+
+func (a *app) setMode(id string) {
+	id = mode.Normalize(id)
+	a.cfg.Mode = id
+	a.draft.Mode = id
+	a.modeIndex = modeIndex(id)
+	if err := config.Save(a.dir, a.cfg); err != nil {
+		log.Printf("silta: could not save the mode")
+	}
+	a.refreshOllama()
+	a.syncChrome()
+	if a.fly != nil {
+		a.fly.Invalidate()
+	}
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *app) syncChrome() {
+	pres := mode.Present(a.cfg.Mode)
+	if a.tray != nil {
+		_ = a.tray.SetIcon(trayIcon(pres.ID == mode.Local), true)
+		a.tray.SetTitle(pres.Tray)
+		a.tray.SetToolTip("Silta · " + pres.Tray)
+	}
+	if a.localItem != nil {
+		a.localItem.SetChecked(pres.ID == mode.Local)
+	}
+	if a.onlineItem != nil {
+		a.onlineItem.SetChecked(pres.ID == mode.Online)
+	}
+}
+
+func (a *app) refreshOllama() {
+	_, ok := ollama.Find()
+	a.ollamaMissing = !ok
+}
+
+func (a *app) saveDraft() {
+	if err := config.Validate(a.draft); err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	previous := a.cfg.Shortcut
+	a.draft.Mode = mode.Normalize(indexMode(a.modeIndex))
+	a.cfg = a.draft
+	if err := config.Save(a.dir, a.cfg); err != nil {
+		a.settingsErr = "设置没有保存。"
+		return
+	}
+	if err := a.bindShortcut(); err != nil {
+		a.cfg.Shortcut = previous
+		a.draft.Shortcut = previous
+		_ = config.Save(a.dir, a.cfg)
+		_ = a.bindShortcut()
+		a.settingsErr = "快捷键没有注册成功，仍使用 " + prettyShortcut(previous) + "。"
+		return
+	}
+	a.settingsErr = ""
+	a.refreshOllama()
+	a.syncChrome()
+	if a.fly != nil {
+		a.fly.Invalidate()
+	}
+}
+
+func (a *app) openPrivacy() {
+	promptTrust()
+	urls := []string{
+		"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility",
+		"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+	}
+	var last error
+	for _, u := range urls {
+		if err := mygo.Shell.OpenExternal(u); err == nil {
+			return
+		} else {
+			last = err
+		}
+	}
+	if last != nil {
+		a.settingsErr = "没有打开系统设置。请自己打开「隐私与安全性 → 辅助功能」，勾选 Silta。"
+		if a.settings != nil {
+			a.settings.Invalidate()
+		}
+	}
+}
+
+func modeIndex(id string) int {
+	if id == mode.Online {
+		return 1
+	}
+	return 0
+}
+
+func indexMode(i int) string {
+	if i == 1 {
+		return mode.Online
+	}
+	return mode.Local
+}
+
+func prettyShortcut(s string) string {
+	replacer := strings.NewReplacer(
+		"CmdOrCtrl", "⌘",
+		"Command", "⌘",
+		"Option", "⌥",
+		"Control", "⌃",
+		"Shift", "⇧",
+		"Ctrl", "⌃",
+		"Alt", "⌥",
+		"Cmd", "⌘",
+		"+", "",
+	)
+	return replacer.Replace(s)
+}
