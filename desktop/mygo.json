@@ -1,0 +1,20 @@
+{
+  "name": "Silta",
+  "slug": "silta",
+  "identifier": "dev.xuzeipan.silta",
+  "version": "0.1.0",
+  "main": ".",
+  "out": "build",
+  "macos": {
+    "minimumSystemVersion": "12.0",
+    "infoPlist": {
+      "LSUIElement": true,
+      "NSAccessibilityUsageDescription": "Silta 读取你在其他应用里选中的文字和它在屏幕上的位置，用来翻译。浮层不会抢走当前输入光标。"
+    }
+  },
+  "linux": {
+    "webview": false,
+    "comment": "菜单栏翻译。选区读取目前只在 macOS 上实现。",
+    "categories": ["Utility"]
+  }
+}
