@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-Hans" translate="no" class="notranslate">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="google" content="notranslate" />
+    <title>Silta</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="menubar">
+        <div class="app-name">order-service</div>
+        <div class="status-area">
+          <button
+            id="silta-status"
+            class="hit status-button"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-label="Silta 模式"
+          >
+            <svg class="bridge" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M3.5 16.5h17M5 16.5V11h2.2v5.5M16.8 16.5V11H19v5.5M7.2 11c.2-3 2.2-5 4.8-5s4.6 2 4.8 5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span id="status-mode" class="mode-pill" data-mode="local">本地</span>
+          </button>
+          <time id="clock">周六 09:41</time>
+          <div id="status-menu" class="menu" role="menu" hidden>
+            <p class="menu-label">模式</p>
+            <button id="mode-local" class="menu-item hit" type="button" role="menuitemradio" aria-checked="true">
+              <svg class="check" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" /></svg>
+              本地
+            </button>
+            <button id="mode-online" class="menu-item hit" type="button" role="menuitemradio" aria-checked="false">
+              <svg class="check" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" /></svg>
+              在线
+            </button>
+            <p class="menu-label">外观</p>
+            <button id="appearance-light" class="menu-item hit" type="button" role="menuitemradio" aria-checked="false">
+              <svg class="check" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" /></svg>
+              浅色
+            </button>
+            <button id="appearance-dark" class="menu-item hit" type="button" role="menuitemradio" aria-checked="false">
+              <svg class="check" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" /></svg>
+              深色
+            </button>
+            <button id="open-settings" class="menu-item hit" type="button" role="menuitem">设置</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="stage">
+        <section class="ide" aria-label="编辑器窗口">
+          <div class="titlebar">
+            <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="title">redis_client.go — order-service</span>
+          </div>
+          <div class="ide-body">
+            <aside class="sidebar" aria-label="项目">
+              <p class="side-head">order-service</p>
+              <p class="side-folder">cache</p>
+              <p class="side-file is-active">redis_client.go</p>
+              <p class="side-file">redis_client_test.go</p>
+              <p class="side-folder">checkout</p>
+              <p class="side-file">service.go</p>
+            </aside>
+            <div class="workspace">
+              <div class="tabs" aria-hidden="true">
+                <span class="tab is-active">redis_client.go</span>
+                <span class="tab">redis_client_test.go</span>
+              </div>
+              <div id="editor" class="editor" tabindex="0" aria-label="编辑器">
+                <div class="code-scroll">
+                  <div class="code-line"><span class="ln">1</span><span class="src"><span class="kw">package</span> cache</span></div>
+                  <div class="code-line"><span class="ln">2</span><span class="src"></span></div>
+                  <div class="code-line"><span class="ln">3</span><span class="src"><span class="kw">import</span> (</span></div>
+                  <div class="code-line"><span class="ln">4</span><span class="src">    <span class="str">"context"</span></span></div>
+                  <div class="code-line"><span class="ln">5</span><span class="src">    <span class="str">"fmt"</span></span></div>
+                  <div class="code-line"><span class="ln">6</span><span class="src">    <span class="str">"log"</span></span></div>
+                  <div class="code-line"><span class="ln">7</span><span class="src">)</span></div>
+                  <div class="code-line"><span class="ln">8</span><span class="src"></span></div>
+                  <div class="code-line"><span class="ln">9</span><span class="src"><span class="kw">type</span> <span class="ty">RedisClient</span> <span class="kw">struct</span> {</span></div>
+                  <div class="code-line"><span class="ln">10</span><span class="src">    addr <span class="ty">string</span></span></div>
+                  <div class="code-line"><span class="ln">11</span><span class="src">}</span></div>
+                  <div class="code-line"><span class="ln">12</span><span class="src"></span></div>
+                  <div class="code-line"><span class="ln">13</span><span class="src"><span class="kw">func</span> (c *<span class="ty">RedisClient</span>) <span class="fn">Get</span>(ctx context.<span class="ty">Context</span>, key <span class="ty">string</span>) (<span class="ty">string</span>, error) {</span></div>
+                  <div class="code-line"><span class="ln">14</span><span class="src">    val, err := c.<span class="fn">do</span>(ctx, <span class="str">"GET"</span>, key)</span></div>
+                  <div class="code-line"><span class="ln">15</span><span class="src">    <span class="kw">if</span> err != <span class="kw">nil</span> {</span></div>
+                  <div class="code-line"><span class="ln">16</span><span class="src">        <span class="fn">log</span>.<span class="fn">Print</span>(<span class="str">"<span id="sample-term" class="sample" data-sample="term">context deadline exceeded<span id="caret" class="caret" aria-hidden="true"></span></span>"</span>)</span></div>
+                  <div class="code-line"><span class="ln">17</span><span class="src">        <span class="kw">return</span> <span class="str">""</span>, <span class="fn">fmt</span>.<span class="fn">Errorf</span>(<span class="str">"<span id="sample-logline" class="sample" data-sample="logline">dial tcp 10.1.2.3:6379: connect: connection refused</span>"</span>)</span></div>
+                  <div class="code-line"><span class="ln">18</span><span class="src">    }</span></div>
+                  <div class="code-line"><span class="ln">19</span><span class="src">    <span class="kw">return</span> val, <span class="kw">nil</span></span></div>
+                  <div class="code-line"><span class="ln">20</span><span class="src">}</span></div>
+                </div>
+                <div class="run">
+                  <div class="run-bar">运行</div>
+                  <div class="console">
+                    <p class="console-meta">go test ./checkout -run TestCheckout</p>
+                    <p class="console-label">多行日志</p>
+                    <pre id="sample-paragraph" class="sample log-block" data-sample="paragraph">ERROR order-service checkout failed
+the handler func (s *OrderService) Checkout hit context deadline exceeded
+while waiting for the payment gateway
+dial tcp 10.8.0.14:8443: connect: connection refused
+retry did not run because the client context was already canceled</pre>
+                  </div>
+                </div>
+              </div>
+              <footer class="ide-status">
+                <span>main</span>
+                <span id="focus-readout">焦点：编辑器</span>
+                <span id="target-readout">目标：短词</span>
+                <span>UTF-8</span>
+              </footer>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer id="shelf">
+        <section class="clipboard-wrap" aria-label="剪贴板">
+          <h2>剪贴板</h2>
+          <div id="clipboard"></div>
+        </section>
+        <section class="dock" aria-label="原型操作">
+          <p class="dock-kicker">原型</p>
+          <button id="shortcut" class="hit shortcut" type="button">⌥⌘T 翻译选区</button>
+          <button id="simulate-failure" class="hit ghost" type="button">模拟 Ollama 失败</button>
+          <p class="dock-hint">点选英文报错后按 ⌥⌘T，原文进入剪贴板。Esc 关闭浮窗。</p>
+          <p id="dock-note" class="dock-note" role="status"></p>
+        </section>
+      </footer>
+
+      <aside
+        id="float"
+        class="float"
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="float-title"
+        hidden
+      >
+        <div class="float-top">
+          <h2 id="float-title"></h2>
+          <span id="float-mode" class="mode-pill" data-mode="local">本地</span>
+        </div>
+        <p id="float-source" class="float-source"></p>
+        <p id="float-body" aria-live="polite"></p>
+        <p id="float-stale" class="float-stale" hidden></p>
+        <div class="float-bottom">
+          <p id="float-provenance"></p>
+          <button id="dismiss" class="hit dismiss" type="button">关闭</button>
+        </div>
+        <p class="float-hint">不激活面板 · 编辑器保持焦点</p>
+      </aside>
+
+      <section id="settings" class="sheet" aria-labelledby="settings-title" hidden>
+        <h2 id="settings-title">设置</h2>
+        <label class="field">
+          <span>Ollama 地址</span>
+          <input
+            id="local-endpoint"
+            data-allow-focus
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="http://127.0.0.1:11434"
+          />
+        </label>
+        <p class="help">原型不会连接这个地址。</p>
+        <label class="field">
+          <span>OpenAI 兼容 Base URL</span>
+          <input
+            id="online-base"
+            data-allow-focus
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="https://api.example.com/v1"
+          />
+        </label>
+        <p class="help">不填写密钥。原型不会保存或发送密钥。</p>
+        <p id="settings-error" class="settings-error" role="status"></p>
+        <button id="close-settings" class="hit shortcut" type="button">完成</button>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
