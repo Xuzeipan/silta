@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"runtime"
 	"strings"
 
 	"github.com/Xuzeipan/silta/desktop/internal/capture"
@@ -172,8 +173,12 @@ func (a *app) present(res capture.Result) {
 		a.openFlyout(res, 360, 160)
 		return
 	case clip.Empty:
-		a.panel = panel{phase: phaseEmpty, body: "没有读到选中的文字。在当前应用里选中英文，再按一次快捷键。"}
-		a.openFlyout(res, 380, 168)
+		body := "没有读到选中的文字。在当前应用里选中英文，再按一次快捷键。"
+		if runtime.GOOS == "linux" {
+			body = "剪贴板是空的。在 Linux 上先复制要翻译的英文，再按快捷键。这一版不会从其他应用里直接取选区。"
+		}
+		a.panel = panel{phase: phaseEmpty, body: body}
+		a.openFlyout(res, 380, 188)
 		return
 	}
 	full := kind.Of(res.Text) == kind.Full

@@ -14,7 +14,13 @@
   },
   "linux": {
     "webview": false,
-    "comment": "菜单栏翻译。选区读取目前只在 macOS 上实现。",
-    "categories": ["Utility"]
+    "comment": "菜单栏翻译。Linux 上翻译剪贴板里的文字，不从其他应用取选区。",
+    "categories": ["Utility"],
+    "command": "silta",
+    "depends": {
+      "deb": ["libayatana-appindicator3-1"],
+      "rpm": ["libayatana-appindicator-gtk3"],
+      "arch": ["libayatana-appindicator"]
+    }
   }
 }

@@ -74,6 +74,57 @@ Silta 先用辅助功能读选区、选区在屏幕上的矩形，以及下一�
 
 没有常驻轮询。只有快捷键已经按下、而且辅助功能没有直接给出选区时，才会在大约三分之一秒内看几次 `NSPasteboard` 的 `changeCount`，确认 ⌘C 已经落地。
 
+## 在 Linux 上运行
+
+这一包用来核对浮层、短选区和长选区的版式、菜单栏和浮层上的模式标记，以及本地模式失败时不会改走在线接口。它不从其他应用里取选区，不模拟按键，也不识别 macOS 的隐藏剪贴板标记。
+
+需要 GTK 3。托盘图标还需要 Ayatana AppIndicator。不需要 WebKit。Debian / Ubuntu：
+
+```bash
+sudo apt install libgtk-3-0 libayatana-appindicator3-1
+```
+
+在 `desktop/` 里打包（MyGo 默认 `CGO_ENABLED=0`）：
+
+```bash
+cd desktop
+CGO_ENABLED=0 go tool mygo build -platform linux/amd64
+```
+
+产物在 `build/linux-amd64/`：
+
+- `silta-0.1.0-linux-amd64.tar.gz`：程序、桌面项和图标，附带 `install.sh`
+- `silta_0.1.0_amd64.deb`：用系统包安装
+
+不安装、直接跑压缩包里的程序：
+
+```bash
+tar -xzf silta-0.1.0-linux-amd64.tar.gz
+./silta
+```
+
+装到当前用户（不需要 root），命令在 `~/.local/bin/silta`：
+
+```bash
+sh install.sh silta-0.1.0-linux-amd64.tar.gz
+silta
+```
+
+或者：
+
+```bash
+sudo apt install ./silta_0.1.0_amd64.deb
+silta
+```
+
+配置文件在 `$XDG_CONFIG_HOME/Silta/config.json`，没设 `XDG_CONFIG_HOME` 时就是 `~/.config/Silta/config.json`。权限 `0600`。和 macOS 是同一个格式。
+
+用法：先在别的程序里复制英文（Ctrl+C），再按快捷键。默认 `Option+Cmd+T`，在 Linux 上是 **Alt+Super+T**。桌面如果占用了这个组合，用托盘菜单打开「设置…」，改成例如 `Ctrl+Shift+T`，保存。X11 下快捷键由程序自己抓住。Wayland 下往往要先装好桌面项，并由桌面确认快捷键，抓不到时用托盘菜单。
+
+本地模式仍是默认。没填模型、本机没有 Ollama，或模型加载失败时，浮层显示错误，不会请求在线地址。在线模式要在设置里自己填地址、模型和密钥。
+
+托盘上的「本地 / 在线」和浮层右上角是同一个标记。
+
 ## 这一版没有的
 
-截图和 OCR、插件、PopClip、Raycast、历史和收藏。Linux 能编译这个目录，但读选区只做了 macOS，打包不在这一版里。
+截图和 OCR、插件、PopClip、Raycast、历史和收藏。Linux 上没有辅助功能取词，也没有 macOS 那种不抢焦点的保证。

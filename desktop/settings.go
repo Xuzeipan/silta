@@ -1,6 +1,8 @@
 package main
 
 import (
+	"runtime"
+
 	"github.com/Xuzeipan/silta/desktop/internal/mode"
 	"github.com/Xuzeipan/silta/desktop/internal/ollama"
 	"github.com/egoist/mygo"
@@ -72,14 +74,19 @@ func (a *app) settingsView(c *ui.Context) {
 				a.saveDraft()
 			}
 
-			ui.Text(c, "辅助功能").Bold()
-			status := "尚未授权。没有它就读不到选区和选区在屏幕上的位置。"
-			if accessibilityTrusted() {
-				status = "已授权。"
-			}
-			ui.Text(c, status+" 系统设置 → 隐私与安全性 → 辅助功能，勾选 Silta（用 mygo dev 运行时，名字可能是 Silta Dev）。授权后如果仍读不到，退出再打开一次。").TextColor(t.Text)
-			if ui.Button(c, "打开辅助功能设置").Clicked() {
-				a.openPrivacy()
+			if runtime.GOOS == "linux" {
+				ui.Text(c, "Linux").Bold()
+				ui.Text(c, "这一版不从其他应用里取选区。先复制英文，再按快捷键，浮层翻译剪贴板上的文字。默认快捷键 Option+Cmd+T 在 Linux 上是 Alt+Super+T。托盘菜单可以改快捷键和模式。本地模式失败时不会改用在线接口。").TextColor(t.Text)
+			} else {
+				ui.Text(c, "辅助功能").Bold()
+				status := "尚未授权。没有它就读不到选区和选区在屏幕上的位置。"
+				if accessibilityTrusted() {
+					status = "已授权。"
+				}
+				ui.Text(c, status+" 系统设置 → 隐私与安全性 → 辅助功能，勾选 Silta（用 mygo dev 运行时，名字可能是 Silta Dev）。授权后如果仍读不到，退出再打开一次。").TextColor(t.Text)
+				if ui.Button(c, "打开辅助功能设置").Clicked() {
+					a.openPrivacy()
+				}
 			}
 
 			ui.Text(c, "关于").Bold()
