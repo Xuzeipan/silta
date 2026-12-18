@@ -1,6 +1,6 @@
 # Silta
 
-macOS 菜单栏翻译。名字在芬兰语里是「桥」。这一版给徐泽鹏在自己的 Mac 上试。
+macOS 菜单栏翻译。名字在芬兰语里是「桥」。
 
 应用在 [`desktop/`](desktop/)。用 [MyGo](https://github.com/egoist/mygo) 写，纯 Go，`CGO_ENABLED=0` 可以编译。网页原型在另一个 pull request 里，这个分支没有改它。
 
