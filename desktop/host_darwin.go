@@ -52,3 +52,15 @@ func (macBoard) WriteText(text string) error {
 	mygo.Clipboard.WriteText(text)
 	return nil
 }
+
+// Read only the explicit selection. Never simulate Copy for a naming draft.
+func namingSelection() string {
+	if !macos.Trusted() || macos.Concealed() {
+		return ""
+	}
+	sel, err := macos.FocusedSelection(0)
+	if err != nil {
+		return ""
+	}
+	return sel.Text
+}

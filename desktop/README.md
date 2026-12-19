@@ -2,6 +2,14 @@
 
 菜单栏里的翻译。一个全局快捷键读出当前应用里选中的英文，把原文留在剪贴板上，并在选区旁边打开翻译。浮层不会把光标从 GoLand 里抢走。
 
+## 智能命名
+
+从托盘选择「智能命名…」，或按 **⌥⌘N**（Linux 上为 **Alt+Super+N**）。可在设置里单独修改命名快捷键。macOS 在有辅助功能权限时会尝试预填选中文字。Linux 请手动输入或粘贴。重复打开会保留当前草稿。
+
+输入「获取用户列表」，选「函数」，回车生成 3 至 5 个候选。上下键选中，回车或点击「复制」复制当前格式的名称并关闭，Esc 放弃。使用 Tab 在控件之间移动。切换类型会清空结果并记住新类型。切换格式只在本机处理。文件只生成主体，路由只生成单个路径段。
+
+命名共用翻译的模型配置，仅在提交后发送输入框中的内容和命名规则。不会自动粘贴或修改编辑器内容。详见[命名计划与验收清单](NAMING.md)。
+
 ## 环境
 
 需要 Go 1.27 或更新。MyGo 不使用 cgo。在这个目录里，命令行工具已经记在 `go.mod` 的 tool 行。
@@ -93,27 +101,27 @@ CGO_ENABLED=0 go tool mygo build -platform linux/amd64
 
 产物在 `build/linux-amd64/`：
 
-- `silta-0.1.0-linux-amd64.tar.gz`：程序、桌面项和图标，附带 `install.sh`
-- `silta_0.1.0_amd64.deb`：用系统包安装
+- `silta-0.2.0-linux-amd64.tar.gz`：程序、桌面项和图标，附带 `install.sh`
+- `silta_0.2.0_amd64.deb`：用系统包安装
 
 不安装、直接跑压缩包里的程序：
 
 ```bash
-tar -xzf silta-0.1.0-linux-amd64.tar.gz
+tar -xzf silta-0.2.0-linux-amd64.tar.gz
 ./silta
 ```
 
 装到当前用户（不需要 root），命令在 `~/.local/bin/silta`：
 
 ```bash
-sh install.sh silta-0.1.0-linux-amd64.tar.gz
+sh install.sh silta-0.2.0-linux-amd64.tar.gz
 silta
 ```
 
 或者：
 
 ```bash
-sudo apt install ./silta_0.1.0_amd64.deb
+sudo apt install ./silta_0.2.0_amd64.deb
 silta
 ```
 

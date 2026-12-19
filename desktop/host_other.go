@@ -10,4 +10,5 @@ func grab(float64) capture.Result {
 
 func accessibilityTrusted() bool { return false }
 
-func promptTrust() {}
+func promptTrust()            {}
+func namingSelection() string { return "" }

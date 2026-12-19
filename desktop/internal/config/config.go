@@ -16,7 +16,8 @@ import (
 
 const (
 	// DefaultShortcut is ⌥⌘T, the only translation shortcut.
-	DefaultShortcut = "Option+Cmd+T"
+	DefaultShortcut       = "Option+Cmd+T"
+	DefaultNamingShortcut = "Option+Cmd+N"
 	// DefaultOllamaBase is Ollama's OpenAI-compatible endpoint.
 	DefaultOllamaBase = "http://127.0.0.1:11434/v1"
 	fileName          = "config.json"
@@ -37,6 +38,8 @@ type Ollama struct {
 
 // Config is everything the settings window edits.
 type Config struct {
+	NamingShortcut     string `json:"namingShortcut"`
+	NamingType         string `json:"namingType"`
 	Shortcut           string `json:"shortcut"`
 	Mode               string `json:"mode"`
 	Online             Online `json:"online"`
@@ -47,9 +50,10 @@ type Config struct {
 // Default is a local-mode config with no API key.
 func Default() Config {
 	return Config{
-		Shortcut: DefaultShortcut,
-		Mode:     mode.Local,
-		Ollama:   Ollama{BaseURL: DefaultOllamaBase},
+		Shortcut:       DefaultShortcut,
+		NamingShortcut: DefaultNamingShortcut,
+		Mode:           mode.Local,
+		Ollama:         Ollama{BaseURL: DefaultOllamaBase},
 	}
 }
 
@@ -66,13 +70,13 @@ func Load(dir string) (Config, error) {
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return Default(), err
 	}
-	cfg = cfg.normalized()
+	cfg = cfg.Normalized()
 	return cfg, nil
 }
 
 // Save writes dir/config.json with mode 0600. dir is created as 0700.
 func Save(dir string, cfg Config) error {
-	cfg = cfg.normalized()
+	cfg = cfg.Normalized()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -107,7 +111,12 @@ func Save(dir string, cfg Config) error {
 	return os.Rename(tmp, path)
 }
 
-func (c Config) normalized() Config {
+// Normalized returns the settings as they will be stored and used.
+func (c Config) Normalized() Config {
+	c.NamingShortcut = strings.TrimSpace(c.NamingShortcut)
+	if c.NamingShortcut == "" {
+		c.NamingShortcut = DefaultNamingShortcut
+	}
 	c.Mode = mode.Normalize(c.Mode)
 	c.Shortcut = strings.TrimSpace(c.Shortcut)
 	if c.Shortcut == "" {
@@ -127,9 +136,15 @@ func (c Config) normalized() Config {
 // Validate reports a problem the settings window should show, or nil.
 // It refuses to store a key inside a base URL.
 func Validate(cfg Config) error {
-	cfg = cfg.normalized()
+	cfg = cfg.Normalized()
 	if err := ValidateShortcut(cfg.Shortcut); err != nil {
 		return err
+	}
+	if err := ValidateShortcut(cfg.NamingShortcut); err != nil {
+		return fmt.Errorf("命名快捷键有误，%w", err)
+	}
+	if strings.EqualFold(cfg.Shortcut, cfg.NamingShortcut) {
+		return errors.New("翻译与命名需要不同的快捷键")
 	}
 	if err := validateBase(cfg.Ollama.BaseURL, "Ollama 地址"); err != nil {
 		return err

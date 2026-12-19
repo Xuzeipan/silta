@@ -68,3 +68,27 @@ func TestValidateRejectsKeyInURL(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNamingSettingsMigration(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"shortcut":"Ctrl+Shift+T"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir)
+	if err != nil || cfg.NamingShortcut != DefaultNamingShortcut || cfg.Shortcut != "Ctrl+Shift+T" {
+		t.Fatal("legacy settings migration", err)
+	}
+	cfg.NamingShortcut = "ctrl+shift+t"
+	if Validate(cfg) == nil {
+		t.Fatal("duplicate shortcut accepted")
+	}
+	cfg.NamingShortcut = "Ctrl+Shift+N"
+	cfg.NamingType = "函数"
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dir)
+	if err != nil || got != cfg {
+		t.Fatal("naming settings did not persist", err)
+	}
+}

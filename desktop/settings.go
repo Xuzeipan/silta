@@ -40,11 +40,14 @@ func (a *app) settingsView(c *ui.Context) {
 			ui.Text(c, "Silta").FontSize(22).Bold()
 			ui.Text(c, "菜单栏翻译。一个快捷键翻译当前选区，英文原文留在剪贴板，浮层不抢走光标。").TextColor(t.Text)
 
-			ui.Text(c, "快捷键").Bold()
+			ui.Text(c, "翻译快捷键").Bold()
 			ui.TextInput(c.Key("shortcut"), &a.draft.Shortcut).Placeholder("Option+Cmd+T")
 			ui.Text(c, "现在是 "+prettyShortcut(a.cfg.Shortcut)+"。保存后生效。只有这一个翻译快捷键。").FontSize(12).TextColor(t.Text)
 
-			ui.Text(c, "翻译模式").Bold()
+			ui.Text(c, "命名快捷键").Bold()
+			ui.TextInput(c.Key("naming-shortcut"), &a.draft.NamingShortcut).Placeholder("Option+Cmd+N")
+			ui.Text(c, "翻译与命名共用以下模型设置。").FontSize(12)
+			ui.Text(c, "模型模式").Bold()
 			if ui.Segmented(c.Key("mode"), &a.modeIndex, "本地", "在线").Changed() {
 				a.setMode(indexMode(a.modeIndex))
 			}

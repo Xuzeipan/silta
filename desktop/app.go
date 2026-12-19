@@ -56,6 +56,7 @@ type app struct {
 	fly        *mygo.Window
 	settings   *mygo.Window
 
+	names  *namingWindow
 	panel  panel
 	job    int
 	cancel context.CancelFunc
@@ -82,10 +83,14 @@ func (a *app) ready() {
 	a.refreshOllama()
 
 	if err := a.bindShortcut(); err != nil {
-		log.Printf("silta: shortcut %s is not registered", cfg.Shortcut)
+		a.settingsErr = err.Error()
+		log.Print(a.settingsErr)
 	}
 	a.makeTray()
 	mygo.Theme.OnUpdated(func() {
+		if a.names != nil {
+			a.names.win.Invalidate()
+		}
 		if a.fly != nil {
 			a.fly.Invalidate()
 		}
@@ -123,6 +128,8 @@ func (a *app) makeTray() {
 		Click: func(*mygo.MenuItem, *mygo.Window) { a.setMode(mode.Online) },
 	}
 	a.tray.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "智能命名…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openNaming(false) }},
+		mygo.Separator(),
 		a.localItem,
 		a.onlineItem,
 		mygo.Separator(),
@@ -135,7 +142,14 @@ func (a *app) makeTray() {
 
 func (a *app) bindShortcut() error {
 	mygo.GlobalShortcut.UnregisterAll()
-	return mygo.GlobalShortcut.Register(a.cfg.Shortcut, a.onShortcut)
+	var errs []error
+	if mygo.GlobalShortcut.Register(a.cfg.Shortcut, a.onShortcut) != nil {
+		errs = append(errs, errors.New("翻译快捷键注册失败"))
+	}
+	if mygo.GlobalShortcut.Register(a.cfg.NamingShortcut, func() { a.openNaming(true) }) != nil {
+		errs = append(errs, errors.New("命名快捷键注册失败，请检查快捷键冲突"))
+	}
+	return errors.Join(errs...)
 }
 
 func (a *app) onShortcut() {
@@ -185,13 +199,9 @@ func (a *app) present(res capture.Result) {
 	w, h := placeSize(full, res.Text)
 	a.panel = panel{phase: phaseLoading, full: full, original: res.Text, body: "正在翻译…"}
 	a.openFlyout(res, w, h)
-	req := translate.Request{
-		Mode:   started,
-		Local:  translate.Endpoint{BaseURL: a.cfg.Ollama.BaseURL, Model: a.cfg.Ollama.Model},
-		Online: translate.Endpoint{BaseURL: a.cfg.Online.BaseURL, Model: a.cfg.Online.Model, APIKey: a.cfg.Online.APIKey},
-		System: prompt.System(kind.Of(res.Text)),
-		User:   prompt.User(res.Text, res.Context),
-	}
+	req := a.modelRequest()
+	req.System = prompt.System(kind.Of(res.Text))
+	req.User = prompt.User(res.Text, res.Context)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
 	fly := a.fly
@@ -235,6 +245,9 @@ func placeSize(full bool, text string) (float64, float64) {
 
 func (a *app) setMode(id string) {
 	id = mode.Normalize(id)
+	if id != a.cfg.Mode {
+		a.resetNaming()
+	}
 	a.cfg.Mode = id
 	a.draft.Mode = id
 	a.modeIndex = modeIndex(id)
@@ -276,21 +289,27 @@ func (a *app) saveDraft() {
 		a.settingsErr = err.Error()
 		return
 	}
-	previous := a.cfg.Shortcut
+	previous := a.cfg
 	a.draft.Mode = mode.Normalize(indexMode(a.modeIndex))
-	a.cfg = a.draft
+	a.cfg = a.draft.Normalized()
+	changed := previous.Shortcut != a.cfg.Shortcut || previous.NamingShortcut != a.cfg.NamingShortcut
+	if changed {
+		if err := a.bindShortcut(); err != nil {
+			a.cfg = previous
+			_ = a.bindShortcut()
+			a.settingsErr = err.Error()
+			return
+		}
+	}
 	if err := config.Save(a.dir, a.cfg); err != nil {
+		a.cfg = previous
+		if changed {
+			_ = a.bindShortcut()
+		}
 		a.settingsErr = "设置没有保存。"
 		return
 	}
-	if err := a.bindShortcut(); err != nil {
-		a.cfg.Shortcut = previous
-		a.draft.Shortcut = previous
-		_ = config.Save(a.dir, a.cfg)
-		_ = a.bindShortcut()
-		a.settingsErr = "快捷键没有注册成功，仍使用 " + prettyShortcut(previous) + "。"
-		return
-	}
+	a.resetNaming()
 	a.settingsErr = ""
 	a.refreshOllama()
 	a.syncChrome()
@@ -348,4 +367,13 @@ func prettyShortcut(s string) string {
 		"+", "",
 	)
 	return replacer.Replace(s)
+}
+
+func (a *app) modelRequest() translate.Request {
+	cfg := a.cfg
+	return translate.Request{
+		Mode:   cfg.Mode,
+		Local:  translate.Endpoint{BaseURL: cfg.Ollama.BaseURL, Model: cfg.Ollama.Model},
+		Online: translate.Endpoint{BaseURL: cfg.Online.BaseURL, Model: cfg.Online.Model, APIKey: cfg.Online.APIKey},
+	}
 }
