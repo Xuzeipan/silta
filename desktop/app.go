@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"runtime"
-	"strings"
 
 	"github.com/Xuzeipan/silta/desktop/internal/capture"
 	"github.com/Xuzeipan/silta/desktop/internal/clip"
@@ -15,6 +14,7 @@ import (
 	"github.com/Xuzeipan/silta/desktop/internal/ollama"
 	"github.com/Xuzeipan/silta/desktop/internal/place"
 	"github.com/Xuzeipan/silta/desktop/internal/prompt"
+	"github.com/Xuzeipan/silta/desktop/internal/theme"
 	"github.com/Xuzeipan/silta/desktop/internal/translate"
 	"github.com/egoist/mygo"
 )
@@ -46,7 +46,10 @@ type app struct {
 	cfg           config.Config
 	draft         config.Config
 	modeIndex     int
+	paletteIndex  int
+	settingsTab   string
 	settingsErr   string
+	settingsSaved bool
 	ollamaMissing bool
 
 	tray       *mygo.Tray
@@ -56,14 +59,16 @@ type app struct {
 	fly        *mygo.Window
 	settings   *mygo.Window
 
-	names  *namingWindow
-	panel  panel
-	job    int
-	cancel context.CancelFunc
-	busy   bool
+	names        *namingWindow
+	panel        panel
+	lastCapture  capture.Result
+	copiedFlyout bool
+	job          int
+	cancel       context.CancelFunc
+	busy         bool
 }
 
-func newApp() *app { return &app{} }
+func newApp() *app { return &app{settingsTab: "general"} }
 
 func (a *app) ready() {
 	dir, err := mygo.App.Path(mygo.PathUserData)
@@ -80,6 +85,7 @@ func (a *app) ready() {
 	a.cfg = cfg
 	a.draft = cfg
 	a.modeIndex = modeIndex(cfg.Mode)
+	a.paletteIndex = theme.Index(cfg.Theme)
 	a.refreshOllama()
 
 	if err := a.bindShortcut(); err != nil {
@@ -173,18 +179,20 @@ func (a *app) present(res capture.Result) {
 	a.job++
 	id := a.job
 	started := a.cfg.Mode
+	a.copiedFlyout = false
+	a.lastCapture = res
 	switch res.Kind {
 	case clip.Concealed:
-		a.panel = panel{phase: phaseConcealed, body: "这是密码管理器里的隐藏剪贴板内容。Silta 不会读取，也不会翻译。"}
-		a.openFlyout(res, 380, 176)
+		a.panel = panel{phase: phaseConcealed, body: "检测到密码管理器标记（ConcealedType）。Silta 不会读取、记录或发送这条内容，并已恢复原有剪贴板。"}
+		a.openFlyout(res, 400, 176)
 		return
 	case capture.Permission:
-		a.panel = panel{phase: phasePermission, body: "还没有辅助功能权限，读不到选中的文字。打开系统设置，在「隐私与安全性 → 辅助功能」里勾选 Silta。"}
-		a.openFlyout(res, 400, 220)
+		a.panel = panel{phase: phasePermission, body: "尚未获得辅助功能权限，读不到选中的文字。请在「系统设置 → 隐私与安全性 → 辅助功能」里勾选 Silta。"}
+		a.openFlyout(res, 420, 224)
 		return
 	case capture.Unsupported:
-		a.panel = panel{phase: phaseUnsupported, body: "这一版只在 macOS 上读取选区。"}
-		a.openFlyout(res, 360, 160)
+		a.panel = panel{phase: phaseUnsupported, body: "这一版只在 macOS 上自动读取选区。"}
+		a.openFlyout(res, 380, 168)
 		return
 	case clip.Empty:
 		body := "没有读到选中的文字。在当前应用里选中英文，再按一次快捷键。"
@@ -192,7 +200,7 @@ func (a *app) present(res capture.Result) {
 			body = "剪贴板是空的。在 Linux 上先复制要翻译的英文，再按快捷键。这一版不会从其他应用里直接取选区。"
 		}
 		a.panel = panel{phase: phaseEmpty, body: body}
-		a.openFlyout(res, 380, 188)
+		a.openFlyout(res, 400, 188)
 		return
 	}
 	full := kind.Of(res.Text) == kind.Full
@@ -243,6 +251,36 @@ func placeSize(full bool, text string) (float64, float64) {
 	return place.PanelSize(full, text)
 }
 
+func (a *app) retryFlyout() {
+	if a.lastCapture.Text == "" {
+		return
+	}
+	a.present(a.lastCapture)
+}
+
+func (a *app) setPalette(id string) {
+	id = theme.Normalize(id)
+	a.cfg.Theme = id
+	a.draft.Theme = id
+	a.paletteIndex = theme.Index(id)
+	if err := config.Save(a.dir, a.cfg); err != nil {
+		log.Printf("silta: could not save the theme")
+	}
+	a.invalidateAll()
+}
+
+func (a *app) invalidateAll() {
+	if a.names != nil && a.names.win != nil {
+		a.names.win.Invalidate()
+	}
+	if a.fly != nil {
+		a.fly.Invalidate()
+	}
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
 func (a *app) setMode(id string) {
 	id = mode.Normalize(id)
 	if id != a.cfg.Mode {
@@ -256,12 +294,7 @@ func (a *app) setMode(id string) {
 	}
 	a.refreshOllama()
 	a.syncChrome()
-	if a.fly != nil {
-		a.fly.Invalidate()
-	}
-	if a.settings != nil {
-		a.settings.Invalidate()
-	}
+	a.invalidateAll()
 }
 
 func (a *app) syncChrome() {
@@ -285,13 +318,16 @@ func (a *app) refreshOllama() {
 }
 
 func (a *app) saveDraft() {
+	a.settingsSaved = false
 	if err := config.Validate(a.draft); err != nil {
 		a.settingsErr = err.Error()
 		return
 	}
 	previous := a.cfg
 	a.draft.Mode = mode.Normalize(indexMode(a.modeIndex))
+	a.draft.Theme = theme.Normalize(theme.ByIndex(a.paletteIndex))
 	a.cfg = a.draft.Normalized()
+	a.draft = a.cfg
 	changed := previous.Shortcut != a.cfg.Shortcut || previous.NamingShortcut != a.cfg.NamingShortcut
 	if changed {
 		if err := a.bindShortcut(); err != nil {
@@ -311,11 +347,10 @@ func (a *app) saveDraft() {
 	}
 	a.resetNaming()
 	a.settingsErr = ""
+	a.settingsSaved = true
 	a.refreshOllama()
 	a.syncChrome()
-	if a.fly != nil {
-		a.fly.Invalidate()
-	}
+	a.invalidateAll()
 }
 
 func (a *app) openPrivacy() {
@@ -352,21 +387,6 @@ func indexMode(i int) string {
 		return mode.Online
 	}
 	return mode.Local
-}
-
-func prettyShortcut(s string) string {
-	replacer := strings.NewReplacer(
-		"CmdOrCtrl", "⌘",
-		"Command", "⌘",
-		"Option", "⌥",
-		"Control", "⌃",
-		"Shift", "⇧",
-		"Ctrl", "⌃",
-		"Alt", "⌥",
-		"Cmd", "⌘",
-		"+", "",
-	)
-	return replacer.Replace(s)
 }
 
 func (a *app) modelRequest() translate.Request {

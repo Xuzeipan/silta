@@ -48,6 +48,34 @@ func DefaultFormat(kind string) string {
 	return camel
 }
 
+// Hint returns the short Chinese naming rule for kind.
+func Hint(kind string) string {
+	if rule, ok := rules[kind]; ok {
+		return rule.hint
+	}
+	return "用简短清晰的英文描述用途"
+}
+
+// ShortFormat returns a compact display label for a format pill.
+func ShortFormat(format string) string {
+	switch format {
+	case camel:
+		return "camel"
+	case pascal:
+		return "Pascal"
+	case snake:
+		return "snake"
+	case kebab:
+		return "kebab"
+	case upper:
+		return "CONST"
+	case phrase:
+		return "Phrase"
+	default:
+		return format
+	}
+}
+
 type Candidate struct {
 	Name        string `json:"name"`
 	Explanation string `json:"explanation"`

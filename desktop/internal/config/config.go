@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Xuzeipan/silta/desktop/internal/mode"
+	"github.com/Xuzeipan/silta/desktop/internal/theme"
 )
 
 const (
@@ -42,6 +43,7 @@ type Config struct {
 	NamingType         string `json:"namingType"`
 	Shortcut           string `json:"shortcut"`
 	Mode               string `json:"mode"`
+	Theme              string `json:"theme,omitempty"`
 	Online             Online `json:"online"`
 	Ollama             Ollama `json:"ollama"`
 	PromptedPermission bool   `json:"promptedPermission"`
@@ -53,6 +55,7 @@ func Default() Config {
 		Shortcut:       DefaultShortcut,
 		NamingShortcut: DefaultNamingShortcut,
 		Mode:           mode.Local,
+		Theme:          theme.Terracotta,
 		Ollama:         Ollama{BaseURL: DefaultOllamaBase},
 	}
 }
@@ -118,6 +121,7 @@ func (c Config) Normalized() Config {
 		c.NamingShortcut = DefaultNamingShortcut
 	}
 	c.Mode = mode.Normalize(c.Mode)
+	c.Theme = theme.Normalize(c.Theme)
 	c.Shortcut = strings.TrimSpace(c.Shortcut)
 	if c.Shortcut == "" {
 		c.Shortcut = DefaultShortcut

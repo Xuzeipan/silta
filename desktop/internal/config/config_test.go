@@ -75,7 +75,7 @@ func TestNamingSettingsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := Load(dir)
-	if err != nil || cfg.NamingShortcut != DefaultNamingShortcut || cfg.Shortcut != "Ctrl+Shift+T" {
+	if err != nil || cfg.NamingShortcut != DefaultNamingShortcut || cfg.Shortcut != "Ctrl+Shift+T" || cfg.Theme != "terracotta" {
 		t.Fatal("legacy settings migration", err)
 	}
 	cfg.NamingShortcut = "ctrl+shift+t"
@@ -84,6 +84,7 @@ func TestNamingSettingsMigration(t *testing.T) {
 	}
 	cfg.NamingShortcut = "Ctrl+Shift+N"
 	cfg.NamingType = "函数"
+	cfg.Theme = "brass"
 	if err := Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}

@@ -1,23 +1,8 @@
-# Silta
+# Silta 桌面端指南
 
-菜单栏里的翻译。一个全局快捷键读出当前应用里选中的英文，把原文留在剪贴板上，并在选区旁边打开翻译。浮层不会把光标从 GoLand 里抢走。
+## 开发与构建
 
-## 智能命名
-
-从托盘选择「智能命名…」，或按 **⌥⌘N**（Linux 上为 **Alt+Super+N**）。可在设置里单独修改命名快捷键。macOS 在有辅助功能权限时会尝试预填选中文字。Linux 请手动输入或粘贴。重复打开会保留当前草稿。
-
-输入「获取用户列表」，选「函数」，回车生成 3 至 5 个候选。上下键选中，回车或点击「复制」复制当前格式的名称并关闭，Esc 放弃。使用 Tab 在控件之间移动。切换类型会清空结果并记住新类型。切换格式只在本机处理。文件只生成主体，路由只生成单个路径段。
-
-命名共用翻译的模型配置，仅在提交后发送输入框中的内容和命名规则。不会自动粘贴或修改编辑器内容。详见[命名计划与验收清单](NAMING.md)。
-
-## 环境
-
-需要 Go 1.27 或更新。MyGo 不使用 cgo。在这个目录里，命令行工具已经记在 `go.mod` 的 tool 行。
-
-```bash
-cd desktop
-go tool mygo dev
-```
+按[快速启动](../README.md#快速启动)运行开发版。以下命令均在 `desktop/` 目录执行。
 
 `mygo dev` 会编译并打开开发版（菜单栏里可能叫 Silta Dev）。改 `.go` 文件后它会重新编译。退出应用，或在终端按 Ctrl+C，就停。
 
@@ -45,7 +30,11 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /tmp/silta .
 
 Silta 先用辅助功能读选区、选区在屏幕上的矩形，以及下一行的位置。读不到时才模拟 ⌘C，再读剪贴板。
 
-## 怎么用
+## 智能命名
+
+从托盘选择「智能命名…」，或按 **⌥⌘N**（Linux 上为 **Alt+Super+N**）。Linux 需要手动输入或粘贴。重复打开会保留当前草稿。用 Tab 切换控件，回车生成候选，再按回车或点击「复制」复制名称。Silta 不会自动粘贴或修改编辑器内容。详见[使用流程与命名规则](NAMING.md)。
+
+## 划词翻译
 
 默认快捷键是 **⌥⌘T**（`Option+Cmd+T`）。设置里可以改。只有这一个翻译快捷键。
 
@@ -95,8 +84,8 @@ sudo apt install libgtk-3-0 libayatana-appindicator3-1
 在 `desktop/` 里打包（MyGo 默认 `CGO_ENABLED=0`）：
 
 ```bash
-cd desktop
 CGO_ENABLED=0 go tool mygo build -platform linux/amd64
+cd build/linux-amd64
 ```
 
 产物在 `build/linux-amd64/`：

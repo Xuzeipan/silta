@@ -122,16 +122,16 @@ func Place(in Input) Point {
 // the view scrolls inside that cap instead of ellipsizing the text.
 func PanelSize(full bool, text string) (width, height float64) {
 	if !full {
-		return 360, 156
+		return 390, 174
 	}
-	width = 420
-	lines := wrappedLines(text, 22)
-	body := float64(lines*2*22 + 132)
-	if body < 240 {
-		body = 240
+	width = 480
+	lines := wrappedLines(text, 28)
+	body := float64(lines*2*22 + 156)
+	if body < 260 {
+		body = 260
 	}
-	if body > 560 {
-		body = 560
+	if body > 540 {
+		body = 540
 	}
 	return width, body
 }
