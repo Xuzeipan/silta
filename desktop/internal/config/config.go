@@ -12,33 +12,44 @@ import (
 	"strings"
 
 	"github.com/Xuzeipan/silta/desktop/internal/mode"
+	"github.com/Xuzeipan/silta/desktop/internal/provider"
+	"github.com/Xuzeipan/silta/desktop/internal/theme"
 )
 
 const (
 	// DefaultShortcut is ⌥⌘T, the only translation shortcut.
-	DefaultShortcut = "Option+Cmd+T"
+	DefaultShortcut       = "Option+Cmd+T"
+	DefaultNamingShortcut = "Option+Cmd+N"
 	// DefaultOllamaBase is Ollama's OpenAI-compatible endpoint.
 	DefaultOllamaBase = "http://127.0.0.1:11434/v1"
+	DefaultOnlineBase = "https://api.openai.com/v1"
 	fileName          = "config.json"
 )
 
 // Online is the user-supplied OpenAI-compatible endpoint.
 type Online struct {
-	BaseURL string `json:"baseURL"`
-	Model   string `json:"model"`
-	APIKey  string `json:"apiKey"`
+	Provider    string `json:"provider"`
+	BaseURL     string `json:"baseURL"`
+	Model       string `json:"model"`
+	NamingModel string `json:"namingModel,omitempty"`
+	APIKey      string `json:"apiKey"`
 }
 
 // Ollama is the local endpoint. It is not an online fallback.
 type Ollama struct {
-	BaseURL string `json:"baseURL"`
-	Model   string `json:"model"`
+	BaseURL     string `json:"baseURL"`
+	Model       string `json:"model"`
+	NamingModel string `json:"namingModel,omitempty"`
 }
 
 // Config is everything the settings window edits.
 type Config struct {
+	NamingShortcut     string `json:"namingShortcut"`
+	NamingType         string `json:"namingType"`
+	NamingLowThink     bool   `json:"namingLowThink"`
 	Shortcut           string `json:"shortcut"`
 	Mode               string `json:"mode"`
+	Theme              string `json:"theme,omitempty"`
 	Online             Online `json:"online"`
 	Ollama             Ollama `json:"ollama"`
 	PromptedPermission bool   `json:"promptedPermission"`
@@ -47,9 +58,13 @@ type Config struct {
 // Default is a local-mode config with no API key.
 func Default() Config {
 	return Config{
-		Shortcut: DefaultShortcut,
-		Mode:     mode.Local,
-		Ollama:   Ollama{BaseURL: DefaultOllamaBase},
+		Shortcut:       DefaultShortcut,
+		NamingShortcut: DefaultNamingShortcut,
+		NamingLowThink: true,
+		Mode:           mode.Local,
+		Theme:          theme.Terracotta,
+		Ollama:         Ollama{BaseURL: DefaultOllamaBase},
+		Online:         Online{Provider: "openai", BaseURL: DefaultOnlineBase},
 	}
 }
 
@@ -66,13 +81,24 @@ func Load(dir string) (Config, error) {
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return Default(), err
 	}
-	cfg = cfg.normalized()
+	var stored struct {
+		Online *struct {
+			Provider *string `json:"provider"`
+		} `json:"online"`
+	}
+	if err := json.Unmarshal(b, &stored); err != nil {
+		return Default(), err
+	}
+	if stored.Online != nil && stored.Online.Provider == nil {
+		cfg.Online.Provider = ""
+	}
+	cfg = cfg.Normalized()
 	return cfg, nil
 }
 
 // Save writes dir/config.json with mode 0600. dir is created as 0700.
 func Save(dir string, cfg Config) error {
-	cfg = cfg.normalized()
+	cfg = cfg.Normalized()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -107,8 +133,14 @@ func Save(dir string, cfg Config) error {
 	return os.Rename(tmp, path)
 }
 
-func (c Config) normalized() Config {
+// Normalized returns the settings as they will be stored and used.
+func (c Config) Normalized() Config {
+	c.NamingShortcut = strings.TrimSpace(c.NamingShortcut)
+	if c.NamingShortcut == "" {
+		c.NamingShortcut = DefaultNamingShortcut
+	}
 	c.Mode = mode.Normalize(c.Mode)
+	c.Theme = theme.Normalize(c.Theme)
 	c.Shortcut = strings.TrimSpace(c.Shortcut)
 	if c.Shortcut == "" {
 		c.Shortcut = DefaultShortcut
@@ -118,8 +150,41 @@ func (c Config) normalized() Config {
 		c.Ollama.BaseURL = DefaultOllamaBase
 	}
 	c.Ollama.Model = strings.TrimSpace(c.Ollama.Model)
+	c.Ollama.NamingModel = strings.TrimSpace(c.Ollama.NamingModel)
 	c.Online.BaseURL = strings.TrimSpace(c.Online.BaseURL)
+	c.Online.Provider = strings.TrimSpace(c.Online.Provider)
+	if c.Online.Provider == "" {
+		if c.Online.BaseURL == "" {
+			c.Online.Provider = "openai"
+		} else if preset, ok := provider.ByBaseURL(c.Online.BaseURL); ok {
+			c.Online.Provider = preset.ID
+			c.Online.BaseURL = preset.BaseURL
+		} else {
+			c.Online.Provider = "custom"
+		}
+	}
+	if c.Online.Provider != "custom" {
+		preset := provider.ByID(c.Online.Provider)
+		if preset.ID != c.Online.Provider {
+			if matching, ok := provider.ByBaseURL(c.Online.BaseURL); ok {
+				c.Online.Provider = matching.ID
+			} else {
+				c.Online.Provider = "custom"
+			}
+		}
+		if c.Online.Provider != "custom" {
+			preset = provider.ByID(c.Online.Provider)
+			if c.Online.BaseURL == "" {
+				c.Online.BaseURL = preset.BaseURL
+			} else if matching, ok := provider.ByBaseURL(c.Online.BaseURL); !ok || matching.ID != c.Online.Provider {
+				c.Online.Provider = "custom"
+			} else {
+				c.Online.BaseURL = preset.BaseURL
+			}
+		}
+	}
 	c.Online.Model = strings.TrimSpace(c.Online.Model)
+	c.Online.NamingModel = strings.TrimSpace(c.Online.NamingModel)
 	c.Online.APIKey = strings.TrimSpace(c.Online.APIKey)
 	return c
 }
@@ -127,9 +192,15 @@ func (c Config) normalized() Config {
 // Validate reports a problem the settings window should show, or nil.
 // It refuses to store a key inside a base URL.
 func Validate(cfg Config) error {
-	cfg = cfg.normalized()
+	cfg = cfg.Normalized()
 	if err := ValidateShortcut(cfg.Shortcut); err != nil {
 		return err
+	}
+	if err := ValidateShortcut(cfg.NamingShortcut); err != nil {
+		return fmt.Errorf("命名快捷键有误，%w", err)
+	}
+	if strings.EqualFold(cfg.Shortcut, cfg.NamingShortcut) {
+		return errors.New("翻译与命名需要不同的快捷键")
 	}
 	if err := validateBase(cfg.Ollama.BaseURL, "Ollama 地址"); err != nil {
 		return err

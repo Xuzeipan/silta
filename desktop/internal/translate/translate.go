@@ -4,6 +4,7 @@
 package translate
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -25,15 +26,18 @@ type Endpoint struct {
 	APIKey  string
 }
 
-// Request is one translation. Mode chooses the endpoint. The other
-// endpoint is not contacted.
+// Request is one model call. Mode chooses the endpoint. The other endpoint is
+// never contacted.
 type Request struct {
-	Mode    string
-	Local   Endpoint
-	Online  Endpoint
-	System  string
-	User    string
-	Timeout time.Duration
+	Mode            string
+	Local           Endpoint
+	Online          Endpoint
+	System          string
+	User            string
+	Timeout         time.Duration
+	MaxTokens       int
+	ReasoningEffort string
+	OllamaNoThink   bool
 }
 
 // Failure is a translation error whose text is safe to show. It never
@@ -70,39 +74,17 @@ func (f *Failure) Error() string {
 	}
 }
 
-// Translate runs the one endpoint selected by req.Mode.
+// Translate runs a non-streaming request against the endpoint selected by req.Mode.
 func Translate(ctx context.Context, client *http.Client, req Request) (string, error) {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	chosen := req.Mode
-	ep := req.Local
-	if chosen == mode.Online {
-		ep = req.Online
-	} else {
-		chosen = mode.Local
-	}
-	if strings.TrimSpace(ep.BaseURL) == "" || strings.TrimSpace(ep.Model) == "" || (chosen == mode.Online && strings.TrimSpace(ep.APIKey) == "") {
-		return "", &Failure{Mode: chosen, Reason: "config"}
-	}
-	timeout := req.Timeout
-	if timeout <= 0 {
-		if chosen == mode.Local {
-			timeout = 90 * time.Second
-		} else {
-			timeout = 45 * time.Second
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	body, err := chat(ctx, client, ep, req.System, req.User)
+	chosen, ep, err := resolveEndpoint(req)
 	if err != nil {
-		var fail *Failure
-		if errors.As(err, &fail) {
-			fail.Mode = chosen
-			return "", fail
-		}
-		return "", &Failure{Mode: chosen, Reason: "connect"}
+		return "", err
+	}
+	ctx, cancel := withDefaultTimeout(ctx, chosen, req.Timeout)
+	defer cancel()
+	body, err := chatWithRetry(ctx, client, chosen, ep, req, false, nil)
+	if err != nil {
+		return "", wrapErr(chosen, err)
 	}
 	body = prompt.Clean(body)
 	if body == "" {
@@ -111,15 +93,81 @@ func Translate(ctx context.Context, client *http.Client, req Request) (string, e
 	return body, nil
 }
 
+// Stream runs an SSE streaming request against the endpoint selected by
+// req.Mode, calling onDelta with each content chunk as it arrives. If the
+// server ignores stream=true and returns a regular JSON completion, Stream
+// transparently decodes it and delivers the body once via onDelta.
+func Stream(ctx context.Context, client *http.Client, req Request, onDelta func(string)) (string, error) {
+	chosen, ep, err := resolveEndpoint(req)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := withDefaultTimeout(ctx, chosen, req.Timeout)
+	defer cancel()
+	body, err := chatWithRetry(ctx, client, chosen, ep, req, true, onDelta)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return "", context.Canceled
+		}
+		return "", wrapErr(chosen, err)
+	}
+	body = prompt.Clean(body)
+	if body == "" {
+		return "", &Failure{Mode: chosen, Reason: "empty"}
+	}
+	return body, nil
+}
+
+func resolveEndpoint(req Request) (string, Endpoint, error) {
+	chosen := req.Mode
+	ep := req.Local
+	if chosen == mode.Online {
+		ep = req.Online
+	} else {
+		chosen = mode.Local
+	}
+	if strings.TrimSpace(ep.BaseURL) == "" || strings.TrimSpace(ep.Model) == "" || (chosen == mode.Online && strings.TrimSpace(ep.APIKey) == "") {
+		return "", Endpoint{}, &Failure{Mode: chosen, Reason: "config"}
+	}
+	return chosen, ep, nil
+}
+
+func withDefaultTimeout(ctx context.Context, chosen string, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		if chosen == mode.Local {
+			timeout = 90 * time.Second
+		} else {
+			timeout = 45 * time.Second
+		}
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+func wrapErr(chosen string, err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	var fail *Failure
+	if errors.As(err, &fail) {
+		fail.Mode = chosen
+		return fail
+	}
+	return &Failure{Mode: chosen, Reason: "connect"}
+}
+
 type chatMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature"`
+	Model           string        `json:"model"`
+	Messages        []chatMessage `json:"messages"`
+	Temperature     float64       `json:"temperature"`
+	Stream          bool          `json:"stream,omitempty"`
+	MaxTokens       int           `json:"max_tokens,omitempty"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
+	Think           *bool         `json:"think,omitempty"`
 }
 
 type chatResponse struct {
@@ -130,14 +178,56 @@ type chatResponse struct {
 	} `json:"choices"`
 }
 
-func chat(ctx context.Context, client *http.Client, ep Endpoint, system, user string) (string, error) {
+type streamChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	} `json:"choices"`
+}
+
+func chatWithRetry(ctx context.Context, client *http.Client, chosen string, ep Endpoint, req Request, stream bool, onDelta func(string)) (string, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	effort := ""
+	if chosen == mode.Online {
+		effort = strings.TrimSpace(req.ReasoningEffort)
+	}
+	var think *bool
+	if chosen == mode.Local && req.OllamaNoThink {
+		f := false
+		think = &f
+	}
+	body, err := doChat(ctx, client, ep, req, stream, effort, think, onDelta)
+	if err != nil {
+		// Some OpenAI-compatible gateways reject reasoning_effort or think with
+		// HTTP 400; retry once without optional speed hints so compatibility
+		// never breaks.
+		var fail *Failure
+		if errors.As(err, &fail) && fail.Reason == "http" && fail.Status == http.StatusBadRequest && (effort != "" || think != nil) {
+			return doChat(ctx, client, ep, req, stream, "", nil, onDelta)
+		}
+		return "", err
+	}
+	return body, nil
+}
+
+func doChat(ctx context.Context, client *http.Client, ep Endpoint, req Request, stream bool, effort string, think *bool, onDelta func(string)) (string, error) {
 	payload, err := json.Marshal(chatRequest{
 		Model: ep.Model,
 		Messages: []chatMessage{
-			{Role: "system", Content: system},
-			{Role: "user", Content: user},
+			{Role: "system", Content: req.System},
+			{Role: "user", Content: req.User},
 		},
-		Temperature: 0.2,
+		Temperature:     0.2,
+		Stream:          stream,
+		MaxTokens:       req.MaxTokens,
+		ReasoningEffort: effort,
+		Think:           think,
 	})
 	if err != nil {
 		return "", err
@@ -148,8 +238,12 @@ func chat(ctx context.Context, client *http.Client, ep Endpoint, system, user st
 		return "", err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("User-Agent", "Silta/0.1")
+	if stream {
+		httpReq.Header.Set("Accept", "text/event-stream, application/json")
+	} else {
+		httpReq.Header.Set("Accept", "application/json")
+	}
+	httpReq.Header.Set("User-Agent", "Silta/0.2")
 	if key := strings.TrimSpace(ep.APIKey); key != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+key)
 	}
@@ -158,14 +252,23 @@ func chat(ctx context.Context, client *http.Client, ep Endpoint, system, user st
 		return "", err
 	}
 	defer resp.Body.Close()
-	// The body can echo the selection. It is decoded and then discarded.
-	// Nothing here is written to a log.
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Drain and discard up to 64 KiB without logging any body content.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return "", &Failure{Reason: "http", Status: resp.StatusCode}
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if stream && strings.Contains(ct, "text/event-stream") {
+		return readSSE(ctx, resp.Body, onDelta)
+	}
+	// Non-streaming JSON response (either stream=false or gateway ignored stream=true).
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", &Failure{Reason: "http", Status: resp.StatusCode}
+	// Some gateways send SSE lines even without a text/event-stream header.
+	if stream && bytes.HasPrefix(bytes.TrimSpace(raw), []byte("data:")) {
+		return readSSE(ctx, bytes.NewReader(raw), onDelta)
 	}
 	var parsed chatResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -174,5 +277,51 @@ func chat(ctx context.Context, client *http.Client, ep Endpoint, system, user st
 	if len(parsed.Choices) == 0 {
 		return "", &Failure{Reason: "empty"}
 	}
-	return parsed.Choices[0].Message.Content, nil
+	content := parsed.Choices[0].Message.Content
+	if onDelta != nil && content != "" {
+		onDelta(content)
+	}
+	return content, nil
+}
+
+func readSSE(ctx context.Context, r io.Reader, onDelta func(string)) (string, error) {
+	reader := bufio.NewReaderSize(io.LimitReader(r, 1<<20), 4096)
+	var out strings.Builder
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "data:") {
+				data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+				if data == "[DONE]" {
+					break
+				}
+				if data != "" {
+					var chunk streamChunk
+					if json.Unmarshal([]byte(data), &chunk) == nil && len(chunk.Choices) > 0 {
+						delta := chunk.Choices[0].Delta.Content
+						if delta == "" {
+							delta = chunk.Choices[0].Message.Content
+						}
+						if delta != "" {
+							out.WriteString(delta)
+							if onDelta != nil {
+								onDelta(delta)
+							}
+						}
+					}
+				}
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return "", err
+		}
+	}
+	return out.String(), nil
 }

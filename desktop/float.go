@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"math"
+	"strings"
+	"time"
 
 	"github.com/Xuzeipan/silta/desktop/internal/capture"
 	"github.com/Xuzeipan/silta/desktop/internal/mode"
@@ -56,13 +59,13 @@ func (a *app) openFlyout(res capture.Result, width, height float64) {
 		Width:        w,
 		Height:       h,
 		FitContent:   true,
-		MinWidth:     280,
+		MinWidth:     300,
 		MaxWidth:     w,
 		MaxHeight:    h,
 		Focusable:    false,
 		Hidden:       true,
 		Shadow:       true,
-		CornerRadius: 12,
+		CornerRadius: 16,
 		Content:      ui.View(a.floatView),
 	})
 	a.fly = panel
@@ -129,84 +132,148 @@ func selectionBoxes(res capture.Result) (place.Box, *place.Box) {
 }
 
 func (a *app) floatView(c *ui.Context) {
-	dark := false
-	if c != nil {
-		dark = mygo.Theme.IsDark()
-	}
-	colors := theme.Palette(dark)
-	bg := ui.Hex(colors.Background)
-	text := ui.Hex(colors.Text)
-	label := ui.Hex(colors.Label)
-	subtle := ui.Hex(colors.Subtle)
-	line := ui.Hex(colors.Line)
+	p := a.applyTheme(c)
 	pres := mode.Present(a.cfg.Mode)
-	markFill := ui.Hex(colors.OnlineFill)
-	markText := ui.Hex(colors.OnlineText)
-	if pres.ID == mode.Local {
-		markFill = ui.Hex(colors.LocalFill)
-		markText = ui.Hex(colors.LocalText)
-	}
+	bg := ui.Hex(p.Background)
+	subtle := ui.Hex(p.Subtle)
+	border := ui.Hex(p.Border)
+	text := ui.Hex(p.Text)
+	label := ui.Hex(p.Label)
+	muted := ui.Hex(p.Muted)
+
 	c.Root().Background(ui.Transparent)
-	root := ui.Column(c).Fill().Padding(14).Gap(8).Background(bg).Radius(12)
-	root.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.panelTitle()).FontSize(15).Bold().TextColor(text).Grow(1)
-			ui.Row(c).Padding(3, 8).Radius(999).Background(markFill).Children(func() {
-				ui.Text(c, pres.Corner).FontSize(12).TextColor(markText)
-			})
+	root := ui.Column(c).Key("flyout-card").Fill().Background(bg).Radius(16).
+		Border(1, border).Clip().TransformOrigin(0, 0).
+		Transition(ui.ElementTransition{
+			Duration: 180 * time.Millisecond,
+			Ease:     ui.EaseOut,
+			Enter:    &ui.Motion{Y: -5, Scale: 0.96, Opacity: 0},
 		})
-		ui.Box(c).Height(1).FillWidth().Background(line)
+	root.Children(func() {
+		// Top header bar (12px/18px breathing room)
+		a.floatHeader(c, pres, p, text, label)
+		ui.Divider(c)
+
+		// Main content area (16px/18px breathing room, grows to keep footer pinned)
 		content := func() {
-			ui.Column(c).Gap(8).Selectable().Children(func() {
-				a.panelBody(c, text, label, subtle)
+			ui.Column(c).FillWidth().Padding(16, 18).Gap(14).Selectable().Children(func() {
+				a.panelBody(c, pres, p, text, label)
 			})
 		}
 		if a.panelScrolls() {
-			ui.Scroll(c).MaxHeight(420).Children(content)
+			ui.Scroll(c).Grow(1).MaxHeight(390).FillWidth().Children(content)
 		} else {
-			content()
+			ui.Column(c).Grow(1).FillWidth().Children(content)
 		}
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.panelFooter(pres)).FontSize(12).TextColor(label).Grow(1)
-			ui.Button(c, "关闭").OnClick(func() {
-				if a.fly != nil {
-					a.fly.Close()
+
+		// Footer bar (10px/18px, subtle inset strip)
+		if a.panel.phase != phaseLoading {
+			ui.Divider(c)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).
+				Padding(10, 18).Background(subtle).Children(func() {
+				ui.Text(c, a.panelFooter(pres)).FontSize(12).TextColor(muted).Grow(1)
+				if a.panel.phase == phaseResult && a.panel.body != "" {
+					copyLabel := "复制译文"
+					if a.copiedFlyout {
+						copyLabel = "✓ 已复制"
+					}
+					if ui.Button(c.Key("copy-body"), copyLabel).Clicked() {
+						c.WriteClipboardThen(a.panel.body, func(err error) {
+							a.copiedFlyout = err == nil
+						})
+					}
+				}
+				if a.panel.phase == phaseError && a.lastCapture.Text != "" {
+					if ui.Button(c.Key("retry"), "重试").Clicked() {
+						a.retryFlyout()
+					}
+				}
+				if ui.Button(c.Key("close"), "关闭").Clicked() {
+					if a.fly != nil {
+						a.fly.Close()
+					}
 				}
 			})
-		})
+		}
 	})
 }
 
-func (a *app) panelBody(c *ui.Context, text, label, subtle ui.Color) {
-	showOriginal := a.panel.full && a.panel.original != "" && (a.panel.phase == phaseResult || a.panel.phase == phaseLoading || a.panel.phase == phaseError)
-	if showOriginal {
-		ui.Text(c, "原文").FontSize(12).TextColor(label)
-		ui.Column(c).Padding(8).Radius(8).Background(subtle).Children(func() {
-			ui.Text(c, a.panel.original).Font("monospace").FontSize(13).TextColor(text)
+func (a *app) floatHeader(c *ui.Context, pres mode.Presentation, p theme.Colors, text, label ui.Color) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(12, 18).Children(func() {
+		switch {
+		case !a.panel.full && a.panel.original != "" && (a.panel.phase == phaseResult || a.panel.phase == phaseLoading):
+			// Brief mode: lead directly with the selected term instead of a generic heading.
+			ui.Text(c, strings.TrimSpace(a.panel.original)).
+				Font("monospace").FontSize(13).FontWeight(600).
+				TextColor(text).Grow(1).Wrap()
+			modeBadge(c, pres, p)
+
+		case a.panel.full && (a.panel.phase == phaseResult || a.panel.phase == phaseLoading):
+			// Full / log mode: mode badge + line count summary.
+			modeBadge(c, pres, p)
+			lines := countLines(a.panel.original)
+			summary := "全文翻译"
+			if lines > 1 {
+				summary = fmt.Sprintf("全文翻译 · %d 行", lines)
+			}
+			ui.Text(c, summary).FontSize(12).FontWeight(500).TextColor(label).Grow(1)
+
+		default:
+			titleColor := text
+			if a.panel.phase == phaseError {
+				titleColor = ui.Hex(p.Error)
+			}
+			ui.Text(c, a.panelTitle()).FontSize(13).FontWeight(600).TextColor(titleColor).Grow(1)
+			modeBadge(c, pres, p)
+		}
+	})
+}
+
+func (a *app) panelBody(c *ui.Context, pres mode.Presentation, p theme.Colors, text, label ui.Color) {
+	if a.panel.phase == phaseLoading {
+		ui.Row(c).AlignItems(ui.Center).Gap(10).Padding(4, 0).Children(func() {
+			ui.Spinner(c).TextColor(ui.Hex(p.Accent))
+			ui.Text(c, "正在通过 "+pres.Channel+" 翻译…").FontSize(13).TextColor(label)
 		})
-	} else if a.panel.original != "" && a.panel.phase != phaseConcealed {
-		ui.Text(c, a.panel.original).Font("monospace").FontSize(13).TextColor(label)
+		return
 	}
-	if showOriginal && a.panel.phase == phaseResult {
-		ui.Text(c, "译文").FontSize(12).TextColor(label)
+
+	showOriginal := a.panel.full && a.panel.original != "" && (a.panel.phase == phaseResult || a.panel.phase == phaseError)
+	if showOriginal {
+		ui.Column(c).FillWidth().Padding(12, 14).Radius(10).
+			Background(ui.Hex(p.Subtle)).Border(1, ui.Hex(p.Border)).Children(func() {
+			ui.Text(c, a.panel.original).Font("monospace").FontSize(12).LineHeight(1.55).TextColor(label).Wrap()
+		})
+	} else if a.panel.original != "" && a.panel.phase == phaseError {
+		ui.Text(c, a.panel.original).Font("monospace").FontSize(12).TextColor(label).Wrap()
 	}
-	color := text
+
+	bodyColor := text
 	if a.panel.phase == phaseError {
-		color = ui.Hex(theme.Palette(mygo.Theme.IsDark()).Error)
+		bodyColor = ui.Hex(p.Error)
 	}
 	if a.panel.body != "" {
-		ui.Text(c, a.panel.body).FontSize(14).TextColor(color)
+		ui.Text(c, a.panel.body).FontSize(14).LineHeight(1.68).TextColor(bodyColor).Wrap()
 	}
+
 	if a.panel.detail != "" {
-		ui.Text(c, a.panel.detail).FontSize(12).TextColor(label)
+		ui.Column(c).FillWidth().Padding(12, 14).Radius(10).
+			Background(ui.Hex(p.Subtle)).Border(1, ui.Hex(p.Border)).Children(func() {
+			ui.Text(c, a.panel.detail).Font("monospace").FontSize(12).LineHeight(1.6).TextColor(label).Wrap()
+		})
 	}
+
 	if a.panel.phase == phasePermission {
-		ui.Button(c, "打开辅助功能设置").OnClick(func() { a.openPrivacy() })
+		ui.Row(c).Padding(4, 0, 0, 0).Children(func() {
+			if ui.PrimaryButton(c, "打开辅助功能设置").Clicked() {
+				a.openPrivacy()
+			}
+		})
 	}
 }
 
 func (a *app) panelScrolls() bool {
-	return a.panel.full && len(a.panel.original) > 180
+	return a.panel.full && len(a.panel.original) > 160
 }
 
 func (a *app) panelTitle() string {
@@ -224,7 +291,7 @@ func (a *app) panelTitle() string {
 		}
 		return "本地翻译失败"
 	case phaseConcealed:
-		return "未翻译"
+		return "已跳过隐藏剪贴板内容"
 	case phasePermission:
 		return "需要辅助功能权限"
 	case phaseSwitched:
@@ -238,7 +305,18 @@ func (a *app) panelTitle() string {
 
 func (a *app) panelFooter(pres mode.Presentation) string {
 	if a.panel.phase == phaseConcealed {
-		return "没有读取隐藏内容"
+		return "没有读取隐藏内容 · Esc 关闭"
 	}
-	return pres.Channel + "  ·  Esc 关闭"
+	if a.panel.phase == phaseResult && a.panel.full {
+		return "原文已留在剪贴板 · Esc 关闭"
+	}
+	return pres.Channel + " · Esc 关闭"
+}
+
+func countLines(s string) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
 }
