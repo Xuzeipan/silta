@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Xuzeipan/silta/desktop/internal/releasefeed"
 )
 
 func TestVersionComparison(t *testing.T) {
@@ -73,11 +75,27 @@ func TestCheckAcceptsStableReleaseAndRejectsPrerelease(t *testing.T) {
 		})}
 	}
 
-	release, update, err := Check(context.Background(), clientFor(`{"tag_name":"v0.3.0","draft":false,"prerelease":false}`), "0.2.0")
-	if err != nil || !update || release.TagName != "0.3.0" {
+	payload := []byte("update payload")
+	digest := sha256.Sum256(payload)
+	valid := fmt.Sprintf(`{"schema":1,"version":"0.3.0","notes":"更新说明","packages":{"darwin/arm64":{"url":"%s/releases/0.3.0/silta-0.3.0-macos-arm64.zip","size":%d,"sha256":"%x","format":"app-zip"},"linux/amd64":{"url":"%s/releases/0.3.0/silta-0.3.0-linux-amd64.tar.gz","size":%d,"sha256":"%x","format":"linux-tar.gz"}}}`, releasefeed.BucketURL, len(payload), digest, releasefeed.BucketURL, len(payload), digest)
+	release, update, err := Check(context.Background(), clientFor(valid), "0.2.0")
+	if err != nil || !update || release.TagName != "0.3.0" || release.Body != "更新说明" {
 		t.Fatalf("release=%+v update=%v err=%v", release, update, err)
 	}
-	_, _, err = Check(context.Background(), clientFor(`{"tag_name":"v0.4.0-rc.1","prerelease":true}`), "0.3.0")
+	linux, err := SelectAsset(release, "linux", "amd64")
+	if err != nil || linux.Name != "silta-0.3.0-linux-amd64.tar.gz" {
+		t.Fatalf("linux asset %+v err %v", linux, err)
+	}
+	for _, bad := range []string{
+		`{"schema":1,"version":"0.3.0","packages":{}}`,
+		`{"schema":2,"version":"0.3.0","packages":{}}`,
+		`{"schema":1,"version":"0.3.0","packages":{"darwin/arm64":{"url":"https://github.example/silta.zip","size":1,"sha256":"` + strings.Repeat("0", 64) + `","format":"app-zip"}}}`,
+	} {
+		if _, _, err := Check(context.Background(), clientFor(bad), "0.2.0"); err == nil {
+			t.Fatalf("invalid manifest accepted: %s", bad)
+		}
+	}
+	_, _, err = Check(context.Background(), clientFor(`{"schema":1,"version":"0.4.0-rc.1","packages":{}}`), "0.3.0")
 	if !errors.Is(err, ErrUnstableRelease) {
 		t.Fatalf("want unstable release error, got %v", err)
 	}
@@ -390,7 +408,7 @@ func makeAsset(name string, payload []byte) Asset {
 	digest := sha256.Sum256(payload)
 	return Asset{
 		Name:               name,
-		BrowserDownloadURL: "https://github.com/Xuzeipan/silta/releases/download/v0.3.0/" + name,
+		BrowserDownloadURL: releasefeed.BucketURL + "/releases/v0.3.0/" + name,
 		Size:               int64(len(payload)),
 		Digest:             "sha256:" + hex.EncodeToString(digest[:]),
 	}

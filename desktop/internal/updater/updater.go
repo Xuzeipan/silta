@@ -25,10 +25,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Xuzeipan/silta/desktop/internal/releasefeed"
 )
 
 const (
-	ReleaseAPI        = "https://api.github.com/repos/Xuzeipan/silta/releases/latest"
+	ReleaseAPI        = releasefeed.BucketURL + "/updates.json"
 	checkTimeout      = 12 * time.Second
 	downloadTimeout   = 10 * time.Minute
 	maxReleaseJSON    = 2 << 20
@@ -75,8 +77,9 @@ func Check(ctx context.Context, client *http.Client, current string) (Release, b
 	if err != nil {
 		return Release{}, false, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := githubClient(client).Do(req)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Cache-Control", "no-cache")
+	resp, err := trustedClient(client).Do(req)
 	if err != nil {
 		return Release{}, false, err
 	}
@@ -91,16 +94,48 @@ func Check(ctx context.Context, client *http.Client, current string) (Release, b
 	if int64(len(data)) > maxReleaseJSON {
 		return Release{}, false, errors.New("版本服务响应过大")
 	}
-	var release Release
-	if err := json.Unmarshal(data, &release); err != nil {
+	var manifest releasefeed.Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
 		return Release{}, false, err
 	}
-	version, ok := stableVersion(release.TagName)
-	if release.Draft || release.Prerelease || !ok {
+	version, ok := stableVersion(manifest.Version)
+	if manifest.Schema != 1 || !ok || len(manifest.Packages) == 0 {
 		return Release{}, false, ErrUnstableRelease
 	}
-	release.TagName = version
+	if len(manifest.Notes) > 16000 {
+		return Release{}, false, errors.New("版本说明过长")
+	}
+	release := Release{TagName: version, Name: "Silta v" + version, Body: manifest.Notes, HTMLURL: releasefeed.BucketURL + "/download"}
+	for platform, pkg := range manifest.Packages {
+		if pkg.Format != "app-zip" && pkg.Format != "linux-tar.gz" {
+			return Release{}, false, ErrUnstableRelease
+		}
+		parts := strings.Split(platform, "/")
+		if len(parts) != 2 {
+			return Release{}, false, ErrUnstableRelease
+		}
+		name := fmt.Sprintf("silta-%s-%s-%s.%s", version, platformName(parts[0]), parts[1], archiveExtension(pkg.Format))
+		asset := Asset{Name: name, BrowserDownloadURL: pkg.URL, Size: pkg.Size, Digest: "sha256:" + pkg.SHA256}
+		if err := validateAssetMetadata(asset); err != nil {
+			return Release{}, false, err
+		}
+		release.Assets = append(release.Assets, asset)
+	}
 	return release, newer(version, current), nil
+}
+
+func platformName(goos string) string {
+	if goos == "darwin" {
+		return "macos"
+	}
+	return goos
+}
+
+func archiveExtension(format string) string {
+	if format == "linux-tar.gz" {
+		return "tar.gz"
+	}
+	return "zip"
 }
 
 func newer(candidate, current string) bool {
@@ -180,17 +215,14 @@ func SelectAsset(release Release, goos, goarch string) (Asset, error) {
 			continue
 		}
 		if selected != nil {
-			return Asset{}, fmt.Errorf("GitHub release 包含重复资源 %q", wanted)
+			return Asset{}, errors.New("版本清单包含重复平台")
 		}
 		selected = &release.Assets[i]
 	}
 	if selected == nil {
 		return Asset{}, ErrNoAsset
 	}
-	if err := validateAssetMetadata(*selected); err != nil {
-		return Asset{}, err
-	}
-	return *selected, nil
+	return *selected, validateAssetMetadata(*selected)
 }
 
 func Download(ctx context.Context, client *http.Client, asset Asset, progress Progress) (string, error) {
@@ -214,7 +246,7 @@ func downloadTo(ctx context.Context, client *http.Client, asset Asset, progress 
 	if err != nil {
 		return "", err
 	}
-	resp, err := githubClient(client).Do(req)
+	resp, err := trustedClient(client).Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -223,7 +255,7 @@ func downloadTo(ctx context.Context, client *http.Client, asset Asset, progress 
 		return "", fmt.Errorf("下载返回 HTTP %d", resp.StatusCode)
 	}
 	if resp.ContentLength >= 0 && resp.ContentLength != asset.Size {
-		return "", fmt.Errorf("安装包长度不符：GitHub 声明 %d 字节，响应为 %d 字节", asset.Size, resp.ContentLength)
+		return "", fmt.Errorf("安装包长度不符：清单声明 %d 字节，响应为 %d 字节", asset.Size, resp.ContentLength)
 	}
 
 	suffix := ".tar.gz"
@@ -254,9 +286,10 @@ func downloadTo(ctx context.Context, client *http.Client, asset Asset, progress 
 	}
 	if written != asset.Size {
 		_ = f.Close()
-		return "", fmt.Errorf("安装包长度不符：GitHub 声明 %d 字节，实际为 %d 字节", asset.Size, written)
+		return "", fmt.Errorf("安装包长度不符：清单声明 %d 字节，实际为 %d 字节", asset.Size, written)
 	}
-	if subtle.ConstantTimeCompare(digest.Sum(nil), assetDigestBytes(asset.Digest)) != 1 {
+	expected, err := assetDigestBytesChecked(asset.Digest)
+	if err != nil || subtle.ConstantTimeCompare(digest.Sum(nil), expected) != 1 {
 		_ = f.Close()
 		return "", errors.New("安装包 sha256 校验失败")
 	}
@@ -286,52 +319,49 @@ func (p *progressReader) Read(b []byte) (int, error) {
 
 func validateAssetMetadata(asset Asset) error {
 	if asset.Size <= 0 || asset.Size > maxDownloadSize {
-		return fmt.Errorf("GitHub asset 长度无效：%d", asset.Size)
+		return fmt.Errorf("安装包长度无效：%d", asset.Size)
 	}
 	if _, err := assetDigestBytesChecked(asset.Digest); err != nil {
 		return err
 	}
 	u, err := url.Parse(asset.BrowserDownloadURL)
 	if err != nil || !isOfficialAssetURL(u) {
-		return errors.New("GitHub asset 下载地址无效")
+		return errors.New("安装包下载地址无效")
 	}
 	return nil
-}
-
-func assetDigestBytes(digest string) []byte {
-	value, _ := assetDigestBytesChecked(digest)
-	return value
 }
 
 func assetDigestBytesChecked(digest string) ([]byte, error) {
 	algorithm, encoded, found := strings.Cut(strings.TrimSpace(digest), ":")
 	if !found || !strings.EqualFold(algorithm, "sha256") || len(encoded) != sha256.Size*2 {
-		return nil, errors.New("GitHub asset 缺少有效的 sha256 digest")
+		return nil, errors.New("安装包缺少有效的 sha256 校验值")
 	}
 	value, err := hex.DecodeString(encoded)
 	if err != nil || len(value) != sha256.Size {
-		return nil, errors.New("GitHub asset 缺少有效的 sha256 digest")
+		return nil, errors.New("安装包缺少有效的 sha256 校验值")
 	}
 	return value, nil
 }
 
 func isOfficialAssetURL(u *url.URL) bool {
-	if u == nil || u.Scheme != "https" || u.User != nil || !strings.EqualFold(u.Hostname(), "github.com") {
-		return false
-	}
-	if port := u.Port(); port != "" && port != "443" {
-		return false
-	}
-	const prefix = "/Xuzeipan/silta/releases/download/"
-	return strings.HasPrefix(u.EscapedPath(), prefix) && len(strings.TrimPrefix(u.EscapedPath(), prefix)) > 0
+	return isTrustedURL(u) && strings.HasPrefix(u.EscapedPath(), "/releases/")
 }
 
-func githubClient(client *http.Client) *http.Client {
+func isTrustedHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "silta-updates.cn-nb2.rains3.com" || strings.HasSuffix(host, ".rains3.com")
+}
+
+func isTrustedURL(u *url.URL) bool {
+	return u != nil && u.Scheme == "https" && u.User == nil && (u.Port() == "" || u.Port() == "443") && isTrustedHost(u.Hostname())
+}
+
+func trustedClient(client *http.Client) *http.Client {
 	copyClient := *client
 	previous := client.CheckRedirect
 	copyClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if !isAllowedGitHubHost(req.URL) {
-			return errors.New("GitHub 请求重定向到不受信任的主机")
+		if !isTrustedURL(req.URL) {
+			return errors.New("请求重定向到不受信任的主机")
 		}
 		if previous != nil {
 			return previous(req, via)
@@ -342,20 +372,6 @@ func githubClient(client *http.Client) *http.Client {
 		return nil
 	}
 	return &copyClient
-}
-
-func isAllowedGitHubHost(u *url.URL) bool {
-	if u == nil || u.Scheme != "https" || u.User != nil {
-		return false
-	}
-	if port := u.Port(); port != "" && port != "443" {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	if host == "github.com" || host == "api.github.com" || host == "githubusercontent.com" {
-		return true
-	}
-	return strings.HasSuffix(host, ".githubusercontent.com")
 }
 
 func macInstallTarget(executable string) (string, error) {

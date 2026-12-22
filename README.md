@@ -9,9 +9,9 @@ Silta 是用 Go 和 [MyGo](https://github.com/egoist/mygo) 开发的桌面工具
 
 ## 下载与更新
 
-在 [GitHub Releases](https://github.com/Xuzeipan/silta/releases/latest) 下载最新稳定版。Apple 芯片选 `macos-arm64`，Intel Mac 选 `macos-amd64`。解压后将 Silta.app 拖进「应用程序」。v0.3.0 使用临时签名，未经 Apple 公证，macOS 可能阻止首次打开。Linux x86_64 选 `linux-amd64.tar.gz`。
+在[雨云公共桶](https://silta-updates.cn-nb2.rains3.com/download)下载最新稳定版。Apple 芯片选 `macos-arm64.zip`，Intel Mac 选 `macos-amd64.zip`。解压后将 Silta.app 拖进「应用程序」。v0.3.1 使用临时签名，未经 Apple 公证，macOS 可能阻止首次打开。Linux x86_64 选 `linux-amd64.tar.gz`。
 
-从 v0.3.0 起，Silta 启动时会向 GitHub 检查版本。也可以从菜单栏选择「检查更新…」。确认后才会下载安装，更新前请保存设置。旧版用户需要手动下载一次。
+Silta 启动时会读取雨云桶里的 `updates.json` 检查版本，也可以从菜单栏选择「检查更新…」。确认后才会下载并校验安装包，更新前请保存设置。
 
 ## 快速启动
 
