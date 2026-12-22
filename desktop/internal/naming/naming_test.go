@@ -2,6 +2,7 @@ package naming
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -69,6 +70,56 @@ func TestParse(t *testing.T) {
 		if names, err := parse(invalid); err != invalidResponse || names != nil {
 			t.Errorf("unexpected response: %v, %v", names, err)
 		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestGenerateStreamEmitsCandidatesIncrementally(t *testing.T) {
+	chunks := []string{
+		"```json\n[",
+		`{"name":"getCurrentUserOrders","expla`,
+		`nation":"服务层查询订单"},`,
+		`{"name":"get_current_user_orders","explanation":"重复项"},`,
+		`{"name":"fetchUserOrders","explanation":"远端接口拉取"},`,
+		`{"name":"loadUserOrders","explanation":"页面加载数据"}`,
+		"]\n```",
+	}
+	var sse strings.Builder
+	for _, ch := range chunks {
+		b, _ := json.Marshal(ch)
+		sse.WriteString(`data: {"choices":[{"delta":{"content":` + string(b) + `}}]}` + "\n")
+	}
+	sse.WriteString("data: [DONE]\n")
+
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set("Content-Type", "text/event-stream")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader(sse.String())),
+		}, nil
+	})}
+
+	var streamed []Candidate
+	req := translate.Request{
+		Mode:   mode.Online,
+		Online: translate.Endpoint{BaseURL: "https://api.example.com/v1", Model: "fast", APIKey: "sk-test"},
+	}
+	got, err := GenerateStream(t.Context(), client, req, "函数", "获取当前用户的订单列表", func(c Candidate) {
+		streamed = append(streamed, c)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(streamed) != 3 || len(got) != 3 {
+		t.Fatalf("streamed=%v got=%v", streamed, got)
+	}
+	if streamed[0].Format("camelCase") != "getCurrentUserOrders" || streamed[1].Format("camelCase") != "fetchUserOrders" || streamed[2].Format("camelCase") != "loadUserOrders" {
+		t.Fatalf("unexpected candidates: %v", streamed)
 	}
 }
 

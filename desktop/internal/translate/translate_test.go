@@ -111,3 +111,84 @@ func writeChat(w http.ResponseWriter, content string) {
 	b, _ := json.Marshal(content)
 	_, _ = io.WriteString(w, `{"choices":[{"message":{"content":`+string(b)+`}}]}`)
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestStreamSSEAndFallbacks(t *testing.T) {
+	// 1. Standard SSE streaming with reasoning_effort -> 400 fallback retry without reasoning_effort.
+	var calls int
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		raw, _ := io.ReadAll(r.Body)
+		if calls == 1 {
+			if !strings.Contains(string(raw), `"reasoning_effort":"low"`) || !strings.Contains(string(raw), `"stream":true`) {
+				t.Errorf("unexpected first payload: %s", string(raw))
+			}
+			return &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"error":"unsupported parameter"}`)),
+			}, nil
+		}
+		if strings.Contains(string(raw), `"reasoning_effort"`) {
+			t.Errorf("retry payload should omit reasoning_effort: %s", string(raw))
+		}
+		sse := strings.Join([]string{
+			`data: {"choices":[{"delta":{"content":"["}}]}`,
+			`data: {"choices":[{"delta":{"content":"{\"name\":\"Get User\"}"}}]}`,
+			`data: {"choices":[{"delta":{"content":"]"}}]}`,
+			`data: [DONE]`,
+			``,
+		}, "\n")
+		h := make(http.Header)
+		h.Set("Content-Type", "text/event-stream")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader(sse)),
+		}, nil
+	})}
+
+	var deltas []string
+	got, err := Stream(context.Background(), client, Request{
+		Mode:            mode.Online,
+		Online:          Endpoint{BaseURL: "https://api.example.com/v1", Model: "fast", APIKey: "sk-test"},
+		System:          "sys",
+		User:            "user",
+		MaxTokens:       260,
+		ReasoningEffort: "low",
+	}, func(d string) { deltas = append(deltas, d) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || len(deltas) != 3 || got != `[{"name":"Get User"}]` {
+		t.Fatalf("calls=%d deltas=%v got=%q", calls, deltas, got)
+	}
+
+	// 2. Non-SSE JSON response fallback + local Ollama think=false.
+	var sawThinkFalse bool
+	localClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(r.Body)
+		sawThinkFalse = strings.Contains(string(raw), `"think":false`)
+		h := make(http.Header)
+		h.Set("Content-Type", "application/json")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"plain result"}}]}`)),
+		}, nil
+	})}
+	deltas = nil
+	got, err = Stream(context.Background(), localClient, Request{
+		Mode:          mode.Local,
+		Local:         Endpoint{BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen3:8b"},
+		System:        "sys",
+		User:          "user",
+		OllamaNoThink: true,
+	}, func(d string) { deltas = append(deltas, d) })
+	if err != nil || !sawThinkFalse || got != "plain result" || len(deltas) != 1 {
+		t.Fatalf("err=%v think=%v got=%q deltas=%v", err, sawThinkFalse, got, deltas)
+	}
+}

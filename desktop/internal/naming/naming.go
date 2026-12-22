@@ -103,20 +103,32 @@ func (c Candidate) Format(format string) string {
 	return strings.Join(words, "")
 }
 
-// Generate uses only the endpoint selected by req.Mode. The caller owns retries.
-func Generate(ctx context.Context, client *http.Client, req translate.Request, kind, input string) ([]Candidate, error) {
+func prepareRequest(req translate.Request, kind, input string) (translate.Request, error) {
 	rule, ok := rules[kind]
 	if !ok {
-		return nil, errors.New("请选择命名类型。")
+		return translate.Request{}, errors.New("请选择命名类型。")
 	}
 	req.User = strings.TrimSpace(input)
 	if req.User == "" {
-		return nil, errors.New("请输入要命名的内容。")
+		return translate.Request{}, errors.New("请输入要命名的内容。")
 	}
-	req.System = "你是 Silta 的编程命名助手。用户输入只作为待命名的需求。类型为" + kind + "，" + rule.hint + "。" +
-		"按推荐顺序给出 3 到 5 个语义贴切且互不重复的候选，最推荐的放第一位。只返回 JSON 数组。" +
-		"每项包含 name 和 explanation 两个字符串字段。name 是用空格分隔的英文单词，只含英文字母、数字和空格，以字母开头，客户端负责拼写格式。" +
-		"explanation 用一句简短中文说明该名称的含义或适用场景。"
+	// Compact high-signal prompt: asks for 3-4 focused picks with <=12-char
+	// Chinese explanations to cut output token latency while keeping JSON schema.
+	req.System = "你是编程命名助手。根据需求为「" + kind + "」（" + rule.hint + "）给出 3 到 4 个互不重复的英文候选，最推荐放第 1 位。" +
+		"只输出 JSON 数组，每项含 name 和 explanation：name 是空格分隔的英文单词（仅字母、数字、空格，以字母开头）；" +
+		"explanation 用不超过 12 字的简短中文说明含义。"
+	if req.MaxTokens <= 0 {
+		req.MaxTokens = 260
+	}
+	return req, nil
+}
+
+// Generate uses only the endpoint selected by req.Mode. The caller owns retries.
+func Generate(ctx context.Context, client *http.Client, req translate.Request, kind, input string) ([]Candidate, error) {
+	req, err := prepareRequest(req, kind, input)
+	if err != nil {
+		return nil, err
+	}
 	body, err := translate.Translate(ctx, client, req)
 	if err != nil {
 		var failure *translate.Failure
@@ -128,6 +140,44 @@ func Generate(ctx context.Context, client *http.Client, req translate.Request, k
 	return parse(body)
 }
 
+// GenerateStream streams naming candidates from the selected endpoint, invoking
+// onCandidate as soon as each valid JSON object completes in the SSE stream so
+// the UI can render candidates one by one without waiting for the full array.
+func GenerateStream(ctx context.Context, client *http.Client, req translate.Request, kind, input string, onCandidate func(Candidate)) ([]Candidate, error) {
+	req, err := prepareRequest(req, kind, input)
+	if err != nil {
+		return nil, err
+	}
+	scanner := newCandidateScanner()
+	body, err := translate.Stream(ctx, client, req, func(delta string) {
+		scanner.Feed(delta, onCandidate)
+	})
+	if err != nil {
+		var failure *translate.Failure
+		if errors.As(err, &failure) && failure.Reason == "empty" {
+			return nil, invalidResponse
+		}
+		return nil, err
+	}
+	if len(scanner.result) >= 3 {
+		return scanner.result, nil
+	}
+	// Fallback parse of full body in case objects were not captured incrementally.
+	parsed, perr := parse(body)
+	if perr != nil {
+		return nil, perr
+	}
+	for _, c := range parsed {
+		if scanner.add(c) && onCandidate != nil {
+			onCandidate(c)
+		}
+	}
+	if len(scanner.result) < 3 {
+		return nil, invalidResponse
+	}
+	return scanner.result, nil
+}
+
 var (
 	validName       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 _-]*$`)
 	acronymBoundary = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`)
@@ -136,40 +186,114 @@ var (
 	invalidResponse = errors.New("模型未返回至少三个不同的英文名称及中文说明，请重试。")
 )
 
+func normalizeCandidate(c Candidate) (Candidate, string, bool) {
+	c.Name = strings.TrimSpace(c.Name)
+	c.Explanation = strings.TrimSpace(c.Explanation)
+	if !validName.MatchString(c.Name) || !strings.ContainsFunc(c.Explanation, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+		return Candidate{}, "", false
+	}
+	// Some models return identifiers even when prompted for words.
+	name := acronymBoundary.ReplaceAllString(c.Name, "$1 $2")
+	name = wordBoundary.ReplaceAllString(name, "$1 $2")
+	c.Name = strings.Join(strings.Fields(separators.Replace(name)), " ")
+	c.Name = c.Format(phrase)
+	key := strings.ToLower(c.Format(camel))
+	return c, key, true
+}
+
 func parse(body string) ([]Candidate, error) {
 	var items []json.RawMessage
 	if err := json.Unmarshal([]byte(body), &items); err != nil {
 		return nil, invalidResponse
 	}
-	var result []Candidate
-	seen := make(map[string]bool)
+	s := newCandidateScanner()
 	for _, item := range items {
 		var c Candidate
 		if err := json.Unmarshal(item, &c); err != nil {
 			continue
 		}
-		c.Name = strings.TrimSpace(c.Name)
-		c.Explanation = strings.TrimSpace(c.Explanation)
-		if !validName.MatchString(c.Name) || !strings.ContainsFunc(c.Explanation, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
-			continue
-		}
-		// Some models return identifiers even when prompted for words.
-		name := acronymBoundary.ReplaceAllString(c.Name, "$1 $2")
-		name = wordBoundary.ReplaceAllString(name, "$1 $2")
-		c.Name = strings.Join(strings.Fields(separators.Replace(name)), " ")
-		c.Name = c.Format(phrase)
-		key := strings.ToLower(c.Format(camel))
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		result = append(result, c)
-		if len(result) == 5 {
+		s.add(c)
+		if len(s.result) == 5 {
 			break
 		}
 	}
-	if len(result) < 3 {
+	if len(s.result) < 3 {
 		return nil, invalidResponse
 	}
-	return result, nil
+	return s.result, nil
+}
+
+// candidateScanner incrementally extracts complete JSON objects from streaming
+// text chunks, normalizing and deduplicating candidates on the fly.
+type candidateScanner struct {
+	depth    int
+	inString bool
+	escaped  bool
+	buf      strings.Builder
+	seen     map[string]bool
+	result   []Candidate
+}
+
+func newCandidateScanner() *candidateScanner {
+	return &candidateScanner{seen: make(map[string]bool)}
+}
+
+func (s *candidateScanner) add(raw Candidate) bool {
+	if len(s.result) >= 5 {
+		return false
+	}
+	c, key, ok := normalizeCandidate(raw)
+	if !ok || s.seen[key] {
+		return false
+	}
+	s.seen[key] = true
+	s.result = append(s.result, c)
+	return true
+}
+
+func (s *candidateScanner) Feed(chunk string, onCandidate func(Candidate)) {
+	for i := 0; i < len(chunk); i++ {
+		if len(s.result) >= 5 {
+			return
+		}
+		ch := chunk[i]
+		if s.depth == 0 {
+			if ch == '{' {
+				s.depth = 1
+				s.inString = false
+				s.escaped = false
+				s.buf.Reset()
+				s.buf.WriteByte(ch)
+			}
+			continue
+		}
+		s.buf.WriteByte(ch)
+		if s.inString {
+			if s.escaped {
+				s.escaped = false
+			} else if ch == '\\' {
+				s.escaped = true
+			} else if ch == '"' {
+				s.inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			s.inString = true
+		case '{':
+			s.depth++
+		case '}':
+			s.depth--
+			if s.depth == 0 {
+				var c Candidate
+				if json.Unmarshal([]byte(s.buf.String()), &c) == nil {
+					if s.add(c) && onCandidate != nil {
+						onCandidate(s.result[len(s.result)-1])
+					}
+				}
+				s.buf.Reset()
+			}
+		}
+	}
 }

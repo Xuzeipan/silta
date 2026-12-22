@@ -11,6 +11,7 @@ import (
 
 func main() {
 	mygo.App.SetName("Silta")
+	mygo.App.SetVersion(appVersion)
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	if !mygo.App.RequestSingleInstanceLock() {
 		return

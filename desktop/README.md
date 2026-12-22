@@ -53,7 +53,9 @@ Silta 先用辅助功能读选区、选区在屏幕上的矩形，以及下一�
 菜单栏图标旁边的字，和浮层右上角的标记，来自同一处，所以不会一个写「在线」、另一个写「本地 Ollama」。
 
 - **本地**：Ollama 的 OpenAI 兼容接口。默认地址 `http://127.0.0.1:11434/v1`。模型名在设置里填，例如 `qwen2.5:7b`。本机找不到 `ollama` 时，设置和浮层给出安装步骤（安装、`ollama serve`、`ollama pull`），不会崩溃。
-- **在线**：同样是 OpenAI 兼容的 chat 接口，不绑定某一家。地址、模型、密钥都自己填。
+- **在线**：设置里选择供应商并填写 API Key，点击「获取模型」后从供应商的 `/models` 接口读取模型列表。当前内置 OpenAI、DeepSeek、Kimi、智谱 GLM、通义千问、硅基流动和 OpenRouter，也保留自定义 OpenAI 兼容接口。
+
+如果安装并运行了 Magpie，可以选择「Magpie（本机网关）」。Silta 会从默认的 `http://127.0.0.1:3425/v1` 获取 Magpie 已配置的模型，不需要再次填写各供应商的 Key。Magpie 仍负责供应商协议和密钥管理，Silta 只调用它的本机 OpenAI 兼容网关。
 
 选了本地就留在本地。Ollama 没启动，或模型加载失败，浮层显示错误，**不会**改去调在线接口。内部日志因此不会在本地失败时被送出这台机器。
 
@@ -90,27 +92,27 @@ cd build/linux-amd64
 
 产物在 `build/linux-amd64/`：
 
-- `silta-0.2.0-linux-amd64.tar.gz`：程序、桌面项和图标，附带 `install.sh`
-- `silta_0.2.0_amd64.deb`：用系统包安装
+- `silta-0.3.0-linux-amd64.tar.gz`：程序、桌面项和图标，附带 `install.sh`
+- `silta_0.3.0_amd64.deb`：用系统包安装
 
 不安装、直接跑压缩包里的程序：
 
 ```bash
-tar -xzf silta-0.2.0-linux-amd64.tar.gz
+tar -xzf silta-0.3.0-linux-amd64.tar.gz
 ./silta
 ```
 
 装到当前用户（不需要 root），命令在 `~/.local/bin/silta`：
 
 ```bash
-sh install.sh silta-0.2.0-linux-amd64.tar.gz
+sh install.sh silta-0.3.0-linux-amd64.tar.gz
 silta
 ```
 
 或者：
 
 ```bash
-sudo apt install ./silta_0.2.0_amd64.deb
+sudo apt install ./silta_0.3.0_amd64.deb
 silta
 ```
 

@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"runtime"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/Xuzeipan/silta/desktop/internal/capture"
 	"github.com/Xuzeipan/silta/desktop/internal/clip"
@@ -14,8 +18,10 @@ import (
 	"github.com/Xuzeipan/silta/desktop/internal/ollama"
 	"github.com/Xuzeipan/silta/desktop/internal/place"
 	"github.com/Xuzeipan/silta/desktop/internal/prompt"
+	"github.com/Xuzeipan/silta/desktop/internal/provider"
 	"github.com/Xuzeipan/silta/desktop/internal/theme"
 	"github.com/Xuzeipan/silta/desktop/internal/translate"
+	"github.com/Xuzeipan/silta/desktop/internal/updater"
 	"github.com/egoist/mygo"
 )
 
@@ -41,16 +47,28 @@ type panel struct {
 	detail   string
 }
 
+type onlineTarget struct {
+	providerID string
+	baseURL    string
+}
+
 type app struct {
-	dir           string
-	cfg           config.Config
-	draft         config.Config
-	modeIndex     int
-	paletteIndex  int
-	settingsTab   string
-	settingsErr   string
-	settingsSaved bool
-	ollamaMissing bool
+	dir            string
+	cfg            config.Config
+	draft          config.Config
+	modeIndex      int
+	paletteIndex   int
+	settingsTab    string
+	settingsErr    string
+	settingsSaved  bool
+	ollamaMissing  bool
+	onlineModels   []string
+	onlineTarget   onlineTarget
+	discovering    bool
+	discoverErr    string
+	discoverSeq    int
+	discoverCancel context.CancelFunc
+	discoverMu     sync.Mutex
 
 	tray       *mygo.Tray
 	localItem  *mygo.MenuItem
@@ -59,13 +77,20 @@ type app struct {
 	fly        *mygo.Window
 	settings   *mygo.Window
 
-	names        *namingWindow
-	panel        panel
-	lastCapture  capture.Result
-	copiedFlyout bool
-	job          int
-	cancel       context.CancelFunc
-	busy         bool
+	names          *namingWindow
+	namingCache    namingStore
+	quitting       bool
+	updateRelease  updater.Release
+	updateState    string
+	updateError    string
+	updateProgress float64
+	updateCancel   context.CancelFunc
+	panel          panel
+	lastCapture    capture.Result
+	copiedFlyout   bool
+	job            int
+	cancel         context.CancelFunc
+	busy           bool
 }
 
 func newApp() *app { return &app{settingsTab: "general"} }
@@ -93,6 +118,9 @@ func (a *app) ready() {
 		log.Print(a.settingsErr)
 	}
 	a.makeTray()
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.quitting = true
+	})
 	mygo.Theme.OnUpdated(func() {
 		if a.names != nil {
 			a.names.win.Invalidate()
@@ -104,6 +132,7 @@ func (a *app) ready() {
 			a.settings.Invalidate()
 		}
 	})
+	a.checkForUpdate(true)
 	if !accessibilityTrusted() && !a.cfg.PromptedPermission {
 		a.cfg.PromptedPermission = true
 		_ = config.Save(a.dir, a.cfg)
@@ -140,6 +169,7 @@ func (a *app) makeTray() {
 		a.onlineItem,
 		mygo.Separator(),
 		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
+		{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkForUpdate(false) }},
 		{Label: "辅助功能权限…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openPrivacy() }},
 		mygo.Separator(),
 		{Role: mygo.RoleQuit},
@@ -391,9 +421,139 @@ func indexMode(i int) string {
 
 func (a *app) modelRequest() translate.Request {
 	cfg := a.cfg
+	key := cfg.Online.APIKey
+	if cfg.Online.Provider == "magpie" && key == "" {
+		key = "magpie"
+	}
 	return translate.Request{
 		Mode:   cfg.Mode,
 		Local:  translate.Endpoint{BaseURL: cfg.Ollama.BaseURL, Model: cfg.Ollama.Model},
-		Online: translate.Endpoint{BaseURL: cfg.Online.BaseURL, Model: cfg.Online.Model, APIKey: cfg.Online.APIKey},
+		Online: translate.Endpoint{BaseURL: cfg.Online.BaseURL, Model: cfg.Online.Model, APIKey: key},
 	}
+}
+
+func (a *app) namingModelRequest() translate.Request {
+	req := a.modelRequest()
+	if m := strings.TrimSpace(a.cfg.Ollama.NamingModel); m != "" {
+		req.Local.Model = m
+	}
+	if m := strings.TrimSpace(a.cfg.Online.NamingModel); m != "" {
+		req.Online.Model = m
+	}
+	if a.cfg.NamingLowThink {
+		req.OllamaNoThink = true
+		req.ReasoningEffort = "low"
+	}
+	return req
+}
+
+func (a *app) resetSettingsDraft() {
+	a.invalidateOnlineDiscovery()
+	a.draft = a.cfg
+	a.onlineTarget = onlineTarget{
+		providerID: a.draft.Online.Provider,
+		baseURL:    a.draft.Online.BaseURL,
+	}
+}
+
+func (a *app) setOnlineProvider(id string) {
+	selected := provider.ByID(id)
+	baseURL := a.draft.Online.BaseURL
+	if selected.BaseURL != "" {
+		baseURL = selected.BaseURL
+	}
+	a.draft.Online.Provider = selected.ID
+	a.draft.Online.BaseURL = baseURL
+	a.onlineTargetChanged()
+}
+
+func (a *app) onlineTargetChanged() {
+	target := onlineTarget{
+		providerID: a.draft.Online.Provider,
+		baseURL:    a.draft.Online.BaseURL,
+	}
+	if target == a.onlineTarget {
+		return
+	}
+	a.onlineTarget = target
+	a.draft.Online.APIKey = ""
+	a.draft.Online.Model = ""
+	a.draft.Online.NamingModel = ""
+	a.invalidateOnlineDiscovery()
+}
+
+func (a *app) onlineCredentialsChanged() {
+	a.invalidateOnlineDiscovery()
+}
+
+func (a *app) invalidateOnlineDiscovery() {
+	a.discoverMu.Lock()
+	a.discoverSeq++
+	cancel := a.discoverCancel
+	a.discoverCancel = nil
+	a.discovering = false
+	a.discoverMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	a.onlineModels = nil
+	a.discoverErr = ""
+}
+
+func (a *app) completeOnlineDiscovery(seq int, models []string, err error) bool {
+	a.discoverMu.Lock()
+	defer a.discoverMu.Unlock()
+	if seq != a.discoverSeq {
+		return false
+	}
+	a.discovering = false
+	a.discoverCancel = nil
+	if err != nil {
+		a.discoverErr = err.Error()
+		return true
+	}
+	if len(models) == 0 {
+		a.discoverErr = "供应商没有返回可用模型"
+		return true
+	}
+	a.onlineModels = models
+	a.discoverErr = "已获取 " + fmt.Sprint(len(models)) + " 个模型"
+	if a.draft.Online.Model == "" || !slices.Contains(models, a.draft.Online.Model) {
+		a.draft.Online.Model = models[0]
+	}
+	return true
+}
+
+func (a *app) discoverOnlineModels() {
+	if a.settings == nil || a.settings.IsDestroyed() {
+		return
+	}
+	win := a.settings
+	a.discoverMu.Lock()
+	if a.discovering {
+		a.discoverMu.Unlock()
+		return
+	}
+	a.discovering = true
+	a.discoverErr = ""
+	a.discoverSeq++
+	seq := a.discoverSeq
+	ctx, cancel := context.WithCancel(context.Background())
+	a.discoverCancel = cancel
+	p := provider.ByID(a.draft.Online.Provider)
+	base := a.draft.Online.BaseURL
+	key := a.draft.Online.APIKey
+	if p.ID == "magpie" && key == "" {
+		key = "magpie"
+	}
+	a.discoverMu.Unlock()
+	go func() {
+		models, err := provider.Models(ctx, nil, p, base, key)
+		if win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.completeOnlineDiscovery(seq, models, err)
+		})
+	}()
 }

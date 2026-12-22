@@ -2,7 +2,7 @@
   "name": "Silta",
   "slug": "silta",
   "identifier": "dev.xuzeipan.silta",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "main": ".",
   "out": "build",
   "macos": {
