@@ -1,0 +1,6 @@
+build/
+scripts/node_modules/
+*.log
+.DS_Store
+*.env
+*.env.*

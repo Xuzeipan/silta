@@ -1,0 +1,13 @@
+{
+  "name": "silta-release",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Publish Silta releases to the Raiyun bucket",
+  "type": "module",
+  "scripts": {
+    "publish": "node publish-release.mjs"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "^3.1188.0"
+  }
+}

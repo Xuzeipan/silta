@@ -92,27 +92,27 @@ cd build/linux-amd64
 
 产物在 `build/linux-amd64/`：
 
-- `silta-0.3.0-linux-amd64.tar.gz`：程序、桌面项和图标，附带 `install.sh`
-- `silta_0.3.0_amd64.deb`：用系统包安装
+- `silta-0.3.1-linux-amd64.tar.gz`：程序、桌面项和图标，附带 `install.sh`
+- `silta_0.3.1_amd64.deb`：用系统包安装
 
 不安装、直接跑压缩包里的程序：
 
 ```bash
-tar -xzf silta-0.3.0-linux-amd64.tar.gz
+tar -xzf silta-0.3.1-linux-amd64.tar.gz
 ./silta
 ```
 
 装到当前用户（不需要 root），命令在 `~/.local/bin/silta`：
 
 ```bash
-sh install.sh silta-0.3.0-linux-amd64.tar.gz
+sh install.sh silta-0.3.1-linux-amd64.tar.gz
 silta
 ```
 
 或者：
 
 ```bash
-sudo apt install ./silta_0.3.0_amd64.deb
+sudo apt install ./silta_0.3.1_amd64.deb
 silta
 ```
 
