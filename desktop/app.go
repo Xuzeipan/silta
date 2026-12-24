@@ -145,7 +145,7 @@ func (a *app) makeTray() {
 	pres := mode.Present(a.cfg.Mode)
 	var err error
 	a.tray, err = mygo.NewTray(mygo.TrayOptions{
-		Icon:           trayIcon(pres.ID == mode.Local),
+		Icon:           trayIcon(),
 		IconIsTemplate: true,
 		ToolTip:        "Silta · " + pres.Tray,
 	})
@@ -330,7 +330,7 @@ func (a *app) setMode(id string) {
 func (a *app) syncChrome() {
 	pres := mode.Present(a.cfg.Mode)
 	if a.tray != nil {
-		_ = a.tray.SetIcon(trayIcon(pres.ID == mode.Local), true)
+		_ = a.tray.SetIcon(trayIcon(), true)
 		a.tray.SetTitle(pres.Tray)
 		a.tray.SetToolTip("Silta · " + pres.Tray)
 	}
